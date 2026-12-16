@@ -1,5 +1,9 @@
 <img width="1345" height="247" alt="Diseño sin título" src="https://github.com/user-attachments/assets/f661f708-ef80-4ae7-8e3b-78a397f6af3c" />
 
+> [!IMPORTANT]
+> **This project has moved to [QuickeR-Flutter](https://github.com/ChoiceZero/QuickeR-Flutter) and is no longer developed.**
+> QuickeR was rebuilt natively in Flutter there. This Python/Flet version stays up as a proof of concept: it works and shows the idea, but gets no new features or fixes.
+
 ![GitHub last commit](https://img.shields.io/github/last-commit/ChoiceZero/QuickeR?style=for-the-badge&labelColor=101418&color=9ccbfb)
 ![GitHub Repo stars](https://img.shields.io/github/stars/ChoiceZero/QuickeR?style=for-the-badge&labelColor=101418&color=b9c8da)
 ![GitHub repo size](https://img.shields.io/github/repo-size/ChoiceZero/QuickeR?style=for-the-badge&labelColor=101418&color=d3bfe6)
