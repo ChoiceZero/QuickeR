@@ -1546,14 +1546,6 @@
       "pt": "Arquivo QR não encontrado nos dados do aplicativo",
       "it": "File QR non trovato nei dati dell'app"
     },
-    "QR file not found in internal folder": {
-      "es": "Archivo QR no encontrado en la carpeta interna",
-      "eu": "QR fitxategia ez da aurkitu barne-karpetan",
-      "fr": "Fichier QR introuvable dans le dossier interne",
-      "de": "QR-Datei im internen Ordner nicht gefunden",
-      "pt": "Arquivo QR não encontrado na pasta interna",
-      "it": "File QR non trovato nella cartella interna"
-    },
     "QR technical details": {
       "es": "Detalles técnicos del QR",
       "eu": "QRaren xehetasun teknikoak",
@@ -2281,6 +2273,30 @@
       "de": "Verwendungszweck",
       "pt": "Referência",
       "it": "Causale"
+    },
+    "No QR code was found in this image.": {
+      "es": "No se ha encontrado ningún código QR en esta imagen.",
+      "eu": "Ez da QR koderik aurkitu irudi honetan.",
+      "fr": "Aucun code QR n'a été trouvé dans cette image.",
+      "de": "In diesem Bild wurde kein QR-Code gefunden.",
+      "pt": "Não foi encontrado nenhum código QR nesta imagem.",
+      "it": "Nessun codice QR trovato in questa immagine."
+    },
+    "This code could not be read": {
+      "es": "No se ha podido leer este código",
+      "eu": "Ezin izan da kode hau irakurri",
+      "fr": "Ce code n'a pas pu être lu",
+      "de": "Dieser Code konnte nicht gelesen werden",
+      "pt": "Não foi possível ler este código",
+      "it": "Impossibile leggere questo codice"
+    },
+    "This content is too long for a QR code.": {
+      "es": "Este contenido es demasiado largo para un código QR.",
+      "eu": "Eduki hau luzeegia da QR kode baterako.",
+      "fr": "Ce contenu est trop long pour un code QR.",
+      "de": "Dieser Inhalt ist zu lang für einen QR-Code.",
+      "pt": "Este conteúdo é demasiado longo para um código QR.",
+      "it": "Questo contenuto è troppo lungo per un codice QR."
     }
   }
 }
