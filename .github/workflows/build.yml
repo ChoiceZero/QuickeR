@@ -120,7 +120,8 @@ jobs:
           ref: ${{ inputs.sha }}
 
       - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
+        # Pinned: this job later handles the signing key, so the action must not change on its own.
+        uses: jlumbroso/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871
         with:
           tool-cache: false
           android: false
@@ -256,12 +257,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: appimagetool
-          key: appimagetool-x86_64
+          key: appimagetool-1.9.1-x86_64
 
       - name: Download appimagetool
         if: steps.cache-appimagetool.outputs.cache-hit != 'true'
         run: |
-          wget -q -O appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          wget -q -O appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool" | sha256sum -c
           chmod +x appimagetool
 
       - name: Unpack build
@@ -333,7 +335,9 @@ jobs:
       - name: Install nfpm
         run: |
           NFPM_VERSION=2.41.0
-          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" | sudo tar -xz -C /usr/local/bin nfpm
+          curl -fsSL -o nfpm.tar.gz "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          echo "2fec509cc508fd7688b03f1426747725e93e024ff3c94a7f02022a50ddaa6c04  nfpm.tar.gz" | sha256sum -c
+          sudo tar -xzf nfpm.tar.gz -C /usr/local/bin nfpm
           nfpm --version
 
       - name: Prepare signing key
@@ -372,6 +376,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+
       - name: Download Windows build
         uses: actions/download-artifact@v4
         with:
@@ -392,10 +400,12 @@ jobs:
       - name: Write Inno Setup script
         shell: pwsh
         run: |
+          $line = Select-String -Path pyproject.toml -Pattern '^version' | Select-Object -First 1
+          $version = ($line.Line -replace 'version\s*=\s*"(.*)"', '$1')
           @"
           [Setup]
           AppName=QuickeR
-          AppVersion=1.0
+          AppVersion=$version
           DefaultDirName={autopf}\QuickeR
           DefaultGroupName=QuickeR
           OutputDir=.

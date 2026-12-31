@@ -164,7 +164,6 @@ def data_dir(tmp_path, monkeypatch):
         "Theme_color": "#ff1e88e5",
         "Appearance": "System",
         "First_run": False,
-        "GridMode": "True",
         "Check_updates": False,
         "Language": "en",
     }))

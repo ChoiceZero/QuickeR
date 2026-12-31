@@ -45,21 +45,8 @@ copyright = "MIT License"
 
 [tool.flet.app]
 path = "src"
-
-[tool.flet.package]
-exclude = [
-    ".venv",          
-    "venv",
-    "__pycache__",    
-    "*.pyc",
-    "tests",         
-    "documentos",  
-    "README.md",
-    ".gitignore",   
-    ".git",
-    "src/pinned_qr_codes",  
-    "src/qr_codes"           
-]
+# Old versions kept the library in src/. Never ship a developer's own codes.
+exclude = ["qr_codes", "pinned_qr_codes", "settings.json", "__pycache__"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

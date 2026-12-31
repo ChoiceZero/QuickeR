@@ -1,5 +1,6 @@
 import os
 import qrcode
+from qrcode.exceptions import DataOverflowError
 import cv2
 import time
 import flet as ft
@@ -12,13 +13,15 @@ import base64
 from io import BytesIO
 import asyncio
 import subprocess
-import PIL
+import PIL.Image
+import PIL.ImageColor
 import urllib.parse
 import datetime
 import numpy as np
 import zipfile
 import re
 import urllib.request
+from functools import lru_cache
 import crash_log
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -91,18 +94,36 @@ ACCEPTED_FILETYPES = [".png", ".jpg", ".jpeg", ".webp",".svg"]
 os.makedirs(QR_DIR, exist_ok=True)
 os.makedirs(PINNED_DIR, exist_ok=True)
 
+DEFAULT_SETTINGS = {
+    "Theme_color": "#ff1e88e5",
+    "Appearance": "System",
+    "First_run": "True",
+    "Check_updates": True,
+    "Language": "en"
+}
+
+
+def read_settings():
+    """Returns the saved settings. Defaults fill in whatever is missing or unreadable."""
+    try:
+        with open(SETTINGS_PATH, "r", encoding="utf-8") as file:
+            saved = json.load(file)
+    except (OSError, ValueError) as ex:
+        print(f"Could not read settings: {ex}")
+        saved = {}
+    return {**DEFAULT_SETTINGS, **(saved if isinstance(saved, dict) else {})}
+
+
+def write_settings(data):
+    # Swap in a finished file, so a crash halfway never leaves a broken one behind.
+    temp_path = SETTINGS_PATH + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as file:
+        json.dump(data, file, indent=4, ensure_ascii=False)
+    os.replace(temp_path, SETTINGS_PATH)
+
+
 if not os.path.exists(SETTINGS_PATH):
-    with open(SETTINGS_PATH, "w") as f:
-        DEFAULT_SETTINGS = {
-            "Theme_color": "#ff1e88e5",
-            "Appearance": "System",
-            "First_run": "True",
-            "GridMode": "True",
-            "Check_updates": True,
-            "Language": "en"
-        }
-        
-        f.write(json.dumps(DEFAULT_SETTINGS))
+    write_settings(DEFAULT_SETTINGS)
 
 # ---------------------------------------------------------------------------
 # Translations
@@ -142,14 +163,6 @@ def set_language(code):
         text: variants[code] for text, variants in TRANSLATION_STRINGS.items() if variants.get(code)
     }
     return code
-
-
-def read_saved_language():
-    try:
-        with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
-            return json.load(f).get("Language", DEFAULT_LANGUAGE)
-    except (OSError, ValueError):
-        return DEFAULT_LANGUAGE
 
 
 def tr(text, **values):
@@ -193,12 +206,6 @@ ERROR_CORRECTION_MAP = {
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _same_day_as_last(controls, label_value):
-    for c in reversed(controls):
-        if isinstance(c, ft.Text):
-            return c.value == label_value
-    return False
-
 def parse_version(version_str):
     """Turns 'v1.2.3' (or '1.2.3.4') into a tuple of ints. Returns None if it isn't a version."""
     match = re.match(r"^v?(\d+(?:\.\d+)*)", str(version_str).strip())
@@ -227,14 +234,6 @@ def fetch_latest_stable_release():
         if best is None or version > best[0]:
             best = (version, {"name": name, "version": release.get("tag_name", "").lstrip("v"), "url": release.get("html_url")})
     return best[1] if best else None
-
-def hex_to_rgba(color_str):
-    if color_str.startswith("#"):
-        c = color_str.lstrip("#")
-        r, g, b = int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
-        return (r, g, b, 255)
-    else:
-        return PIL.ImageColor.getcolor(color_str, "RGBA")
 
 def normalize_hex(color_str):
     if color_str.startswith("#"):
@@ -390,6 +389,11 @@ def _after_prefix(text, *prefixes):
     return None
 
 
+def wifi_escape(value):
+    """Escapes the characters that separate fields in a WIFI: code."""
+    return re.sub(r'([\\;,:"])', r"\\\1", value or "")
+
+
 def _unescape(value):
     return re.sub(r"\\(.)", r"\1", value or "", flags=re.DOTALL)
 
@@ -402,10 +406,9 @@ def _key_values(body):
         if ":" not in part:
             continue
         key, value = part.split(":", 1)
-        value = _unescape(value)
         if len(value) >= 2 and value[0] == value[-1] == '"':
             value = value[1:-1]
-        pairs.append((key.strip().upper(), value))
+        pairs.append((key.strip().upper(), _unescape(value)))
     return pairs
 
 
@@ -483,7 +486,7 @@ def _parse_sms(rest, plus_prefix):
     else:
         number, _, message = rest.partition(":")
     number = urllib.parse.unquote(number).strip().rstrip(";")
-    # QuickeR's own SMSTO codes store the country code without its "+".
+    # SMSTO codes made by older QuickeR versions store the country code without its "+".
     if plus_prefix and number and number[0].isdigit():
         number = f"+{number}"
     return {"number": number, "message": message}
@@ -699,36 +702,42 @@ def qr_detail_rows(kind, f):
     return [(icon, value, label) for icon, value, label in rows if value]
 
 
+def read_image(path):
+    """cv2.imread, but it also opens paths with accents on Windows. Returns None if it can't."""
+    try:
+        return cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+    except (OSError, cv2.error):
+        return None
+
+
+def detect_qr(image):
+    """Decodes a QR as it is. The ArUco detector reads clean codes that the
+    classic one misses; the classic one stays as a second try."""
+    for detector in (cv2.QRCodeDetectorAruco(), cv2.QRCodeDetector()):
+        data, _, _ = detector.detectAndDecode(image)
+        if data:
+            return data
+    return ""
+
+
 def try_decode_with_preprocessing(image):
     """Tries to decode a QR code by applying several preprocessing steps.
     Returns an empty string if none of them work (never None)."""
     if image is None:
         return ""
 
-    detector = cv2.QRCodeDetector()
-
-    data, _, _ = detector.detectAndDecode(image)
+    data = detect_qr(image)
     if data:
         return data
 
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-
     _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    thresh_bgr = cv2.cvtColor(thresh, cv2.COLOR_GRAY2BGR)
-    data, _, _ = detector.detectAndDecode(thresh_bgr)
-    if data:
-        return data
-
-    _, thresh_inv = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    thresh_inv_bgr = cv2.cvtColor(thresh_inv, cv2.COLOR_GRAY2BGR)
-    data, _, _ = detector.detectAndDecode(thresh_inv_bgr)
-    if data:
-        return data
-
     adaptive = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 11, 2)
-    adaptive_bgr = cv2.cvtColor(adaptive, cv2.COLOR_GRAY2BGR)
-    data, _, _ = detector.detectAndDecode(adaptive_bgr)
-    return data or ""
+    for candidate in (thresh, cv2.bitwise_not(thresh), adaptive):
+        data = detect_qr(cv2.cvtColor(candidate, cv2.COLOR_GRAY2BGR))
+        if data:
+            return data
+    return ""
 
 
 def add_logo_aligned_to_grid(pil_img, logo_path, qr_obj, max_module_ratio=0.25, bg_color=(255, 255, 255, 255)):
@@ -816,7 +825,7 @@ def get_qr_colors(image_path):
     falls back to black/white instead of crashing."""
     try:
         img = PIL.Image.open(image_path).convert("RGB")
-        colors = img.getcolors(maxcolors=256 * 256 * 256)
+        colors = img.getcolors(maxcolors=img.width * img.height)
         if not colors or len(colors) < 2:
             return "#000000", "#ffffff"
         colors.sort(key=lambda c: c[0], reverse=True)
@@ -841,6 +850,32 @@ def get_qr_image_path(qr_id):
                 return candidate
     return None
 
+
+def free_qr_id(name):
+    """Returns `name`, with a numeric suffix if a QR of any filetype already uses it."""
+    qr_id, counter = name, 1
+    while get_qr_image_path(qr_id) is not None:
+        qr_id = f"{name}_{counter}"
+        counter += 1
+    return qr_id
+
+
+def free_path(folder, name, ext):
+    """Returns a path in `folder` that doesn't exist yet, so exports never replace a file."""
+    path, counter = os.path.join(folder, f"{name}{ext}"), 1
+    while os.path.exists(path):
+        path = os.path.join(folder, f"{name}_{counter}{ext}")
+        counter += 1
+    return path
+
+
+@lru_cache(maxsize=None)
+def read_qr(path, mtime):
+    """Returns (content, fill color, back color) of a saved QR. Cached because the
+    library is rebuilt on every change; `mtime` drops the entry if the file changes."""
+    return try_decode_with_preprocessing(read_image(path)), *get_qr_colors(path)
+
+
 def get_creation_time(path):
     st = os.stat(path)
     return getattr(st, "st_birthtime", st.st_mtime)
@@ -848,6 +883,18 @@ def get_creation_time(path):
 # ---------------------------------------------------------------------------
 # STL export
 # ---------------------------------------------------------------------------
+
+STL_MAX_CELLS = 90_000  # The biggest QR has 185 x 185 modules, border included.
+
+
+def block_edges(bw):
+    """Returns the (rows, columns) where the image changes. Equal neighbouring
+    pixels share one block, so a module becomes one box instead of 100."""
+    h, w = bw.shape
+    rows = np.flatnonzero((bw[1:] != bw[:-1]).any(axis=1)) + 1
+    cols = np.flatnonzero((bw[:, 1:] != bw[:, :-1]).any(axis=0)) + 1
+    return [0, *rows.tolist(), h], [0, *cols.tolist(), w]
+
 
 class StlBuilder:
     def __init__(self, qr_id, base_height=2, pillar_height=2, pixel_size=0.2, threshold=128, invert=False):
@@ -858,12 +905,14 @@ class StlBuilder:
         self.threshold = threshold
         self.invert = invert
 
-    def _get_bw_matrix(self):
+    def _get_bw_matrix(self, max_side=None):
         img_path = get_qr_image_path(self.qr_id)
         if img_path is None:
             raise FileNotFoundError(f"QR code image for ID {self.qr_id} not found.")
 
         img = PIL.Image.open(img_path).convert("L")
+        if max_side:
+            img.thumbnail((max_side, max_side))
         arr = np.array(img)
         bw = arr < self.threshold  # True = black module (raised)
         if self.invert:
@@ -891,8 +940,15 @@ class StlBuilder:
 
     def generate_stl(self, output_path):
         bw = self._get_bw_matrix()
-        h, w = bw.shape
         s = self.pixel_size
+        ys, xs = block_edges(bw)
+        if len(ys) * len(xs) > STL_MAX_CELLS:
+            # shortcut: photos are shrunk to 300 px, rebuild from the decoded modules if that loses detail.
+            small = self._get_bw_matrix(max_side=300)
+            s *= bw.shape[1] / small.shape[1]
+            bw = small
+            ys, xs = block_edges(bw)
+        h, w = bw.shape
         base_h = self.base_height
         top_h = self.base_height + self.pillar_height
 
@@ -915,12 +971,12 @@ class StlBuilder:
                 p3 = (ax, ay, base_h)
                 self._write_quad(f, p0, p1, p2, p3)
 
-            for y in range(h):
-                for x in range(w):
-                    if not bw[y, x]:
+            for top, bottom in zip(ys, ys[1:]):
+                for left, right in zip(xs, xs[1:]):
+                    if not bw[top, left]:
                         continue
-                    x0, x1 = x * s, (x + 1) * s
-                    y0, y1 = y * s, (y + 1) * s
+                    x0, x1 = left * s, right * s
+                    y0, y1 = top * s, bottom * s
 
                     self._write_quad(f, (x0, y0, top_h), (x1, y0, top_h), (x1, y1, top_h), (x0, y1, top_h))
                     self._write_quad(f, (x0, y0, base_h), (x1, y0, base_h), (x1, y0, top_h), (x0, y0, top_h))
@@ -934,19 +990,77 @@ class StlBuilder:
 
 
 # ---------------------------------------------------------------------------
-# Logo picker
+# Shared dialogs
 # ---------------------------------------------------------------------------
 
-class LogoPicker:
-    def __init__(self, page):
-        self.page = page
-        self.file_picker = ft.FilePicker()
-        page.services.append(self.file_picker)
-        page.update()
+INVALID_NAME_CHARS = '\\/:*?"<>|\''
 
-    async def pick(self, allowed_extensions=None):
-        files = await self.file_picker.pick_files(allowed_extensions=allowed_extensions)
-        return files[0].path if files else None
+
+def show_message(page, title, text):
+    page.show_dialog(ft.AlertDialog(
+        title=ft.Text(title),
+        content=ft.Text(text),
+        actions=[ft.TextButton(tr("OK"), on_click=lambda e: page.pop_dialog())],
+    ))
+
+
+def valid_name(page, name):
+    """Checks a QR name and tells the user when it can't be used as a file name."""
+    if any(c in name for c in INVALID_NAME_CHARS):
+        show_message(page, tr("Error"), tr("The name contains invalid characters.") + f" ({' '.join(INVALID_NAME_CHARS)})")
+        return False
+    return True
+
+
+async def run_with_progress(page, title, work):
+    """Runs `work` in a thread behind a progress dialog, so the window stays
+    responsive, then shows its result: (title, text, detail, is_warning)."""
+    dialog = ft.AlertDialog(
+        title=ft.Text(title),
+        modal=True,
+        content=ft.Column(
+            horizontal_alignment="center",
+            tight=True,
+            controls=[
+                ft.Text(value=tr("Please hang tight, it may take a few seconds.\nDon't close the app."), size=13, color=ft.Colors.GREY_500,margin=ft.Margin.only(bottom=10)),
+                ft.ProgressRing(),
+                ft.Container(visible=False),
+            ]
+        ),
+        actions=[ft.TextButton(tr("Close"), on_click=lambda e: page.pop_dialog(), visible=False)],
+    )
+    page.show_dialog(dialog)
+
+    color = ft.Colors.PRIMARY
+    icon, icon_bgcolor, icon_color = ft.Icons.CHECK, ft.Colors.SECONDARY_CONTAINER, ft.Colors.PRIMARY
+    try:
+        title, text, detail, is_warning = await asyncio.to_thread(work)
+        if is_warning:
+            icon, icon_bgcolor, icon_color = ft.Icons.WARNING, ft.Colors.AMBER_200, ft.Colors.AMBER_600
+    except Exception as ex:
+        title, text, detail = tr("Error"), tr("Error: {exception}", exception=ex), ""
+        color = ft.Colors.RED_600
+        icon, icon_bgcolor, icon_color = ft.Icons.CLOSE, ft.Colors.RED_200, ft.Colors.RED_600
+
+    dialog.title.value = title
+    dialog.content.controls = [
+        ft.IconButton(icon=icon, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=icon_bgcolor, icon_color=icon_color)),
+        ft.Text(value=text, size=16, color=color),
+        ft.Text(value=detail, size=14, color=ft.Colors.GREY_600, visible=bool(detail)),
+    ]
+    dialog.actions[0].visible = True
+    dialog.modal = False
+    page.update()
+
+
+def details_placeholder():
+    """What the details panel shows while no QR is open."""
+    return ft.Column(
+        expand=True,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        alignment=ft.MainAxisAlignment.CENTER,
+        controls=[ft.Text(value=tr("Click on an item to view details!"), font_family="MaterialRoundedBold", size=16, color=ft.Colors.GREY_500)],
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -954,37 +1068,27 @@ class LogoPicker:
 # ---------------------------------------------------------------------------
 
 class QRCodes:
-    def __init__(self, page, input, all_view, regular_view, pinned_view,details_main_page_view,tip_text,tag_name,load_qrs_func):
+    def __init__(self, page, content, all_view, regular_view, pinned_view, details_main_page_view, qr_id, load_qrs_func):
         self.all_view = all_view
         self.regular_view = regular_view
         self.pinned_view = pinned_view
         self.page = page
         self.details_main_page_view = details_main_page_view
-        self.date = ""
-        self.url = input
-        self.filetext = ""
-        self.id = ""
-        self.img = None
-        self.qr_id = ""
-        self.qr_row = None
-        self.pin_state = False
-        self.qr_size = ""
+        self.url = content
+        self.filetext = None
+        self.qr_id = qr_id
+        self.tag_name = qr_id
         self.fill_color = None
         self.back_color = None
-        self.type = None  
         self.share = ft.Share()
-        self.status = ft.Text()
-        self.result_raw = ft.Text()
-        self.stl_invert = False
         self.details_bs = None
-        self.tag_name = tag_name
         self.load_qrs_func = load_qrs_func
-        self.tip_text = tip_text
+
     def get_qr_date(self, qr_id):
         img_path = get_qr_image_path(qr_id)
-        if img_path:
-            self.date = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(get_creation_time(img_path)))
-        return self.date
+        if img_path is None:
+            return ""
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(get_creation_time(img_path)))
 
     def get_qr_size(self, qr_id):
         img_path = get_qr_image_path(qr_id)
@@ -995,31 +1099,6 @@ class QRCodes:
             return f"{round(raw_size / 1024, 2)} KB"
         else:
             return f"{round(raw_size / (1024 * 1024), 2)} MB"
-
-    def create_qr(self, image):
-        if self.tag_name == "":
-            self.qr_id = self.id_assigner()
-            self.tag_name = self.qr_id
-        else:
-            base, counter = self.tag_name, 1
-            while get_qr_image_path(self.tag_name) is not None:
-                self.tag_name = f"{base}_{counter}"
-                counter += 1
-            self.qr_id = self.tag_name
-
-        self.date = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-        self.img = image
-        self.img.save(os.path.join(QR_DIR, f"{self.qr_id}.png"))
-        self.display_qr(False)
-        snack = ft.SnackBar(
-            content=ft.Text(tr("¡QR code generated!")),
-            show_close_icon=True,
-        )
-        self.page.show_dialog(snack)
-
-    def id_assigner(self):
-        t = time.localtime()
-        return f"{t.tm_year}{t.tm_mon}{t.tm_mday}{t.tm_hour}{t.tm_min}{t.tm_sec}"
 
     def _leading_icon_and_name(self):
         url = self.url or ""
@@ -1038,7 +1117,7 @@ class QRCodes:
             "otp": lambda: " · ".join(p for p in (fields["issuer"], fields["account"]) if p),
             "crypto": lambda: fields["label"] or fields["address"],
             "payment": lambda: fields["name"] or fields["iban"],
-        }.get(kind, lambda: "")() or url
+        }.get(kind, lambda: "")() or url or tr("This code could not be read")
         return QR_KIND_ICONS.get(kind, ft.Icons.TEXT_FIELDS_ROUNDED), name
 
     def _grid_card(self, icon, pinned):
@@ -1058,7 +1137,7 @@ class QRCodes:
             ]),
         )
 
-    def display_qr(self, pinned, prepend=True):
+    def display_qr(self, pinned):
         self.qr_size = self.get_qr_size(self.qr_id)
         self.qr_date = self.get_qr_date(self.qr_id)
         icon, self.display_name = self._leading_icon_and_name()
@@ -1086,30 +1165,10 @@ class QRCodes:
             value=str(self.tag_name), size=18, font_family="MaterialRounded", overflow="ELLIPSIS"
         )
 
-        today_label = time.strftime("%Y-%m-%d", time.localtime())
-
-        if prepend:
-            target_view = self.pinned_view if pinned else self.regular_view
-            if pinned:
-                self.main_container.controls[0].trailing = ft.Icon(icon=ft.Icons.PUSH_PIN_ROUNDED)
-        
-            for view in (self.all_view, target_view):
-                if SORT_STATE["newest_first"]:
-                    if not view.controls or not isinstance(view.controls[0], ft.Text) or view.controls[0].value != today_label:
-                        view.controls.insert(0, ft.Text(value=today_label, size=16, color=ft.Colors.GREY_400))
-                        view.controls.insert(1, self.main_container)
-                    else:
-                        view.controls.insert(1, self.main_container)
-                else:
-                    if not _same_day_as_last(view.controls, today_label):
-                        view.controls.append(ft.Text(value=today_label, size=16, color=ft.Colors.GREY_400))
-                    view.controls.append(self.main_container)
-        else:
-            self.all_view.controls.append(self.main_container)
-            target_view = self.pinned_view if pinned else self.regular_view
-            if pinned:
-                self.main_container.controls[0].trailing = ft.Icon(icon=ft.Icons.PUSH_PIN_ROUNDED)
-            target_view.controls.append(self.main_container)
+        if pinned:
+            self.main_container.controls[0].trailing = ft.Icon(icon=ft.Icons.PUSH_PIN_ROUNDED)
+        self.all_view.controls.append(self.main_container)
+        (self.pinned_view if pinned else self.regular_view).controls.append(self.main_container)
 
     def delete_qr_action(self, e):
         delete_dialog = ft.AlertDialog(
@@ -1126,24 +1185,10 @@ class QRCodes:
         )
         self.page.show_dialog(delete_dialog)
 
-    def _remove_from_view_with_orphan_label(self, view):
-        if self.main_container not in view.controls:
-            return
-        idx = view.controls.index(self.main_container)
-        view.controls.pop(idx)
-        if idx > 0 and isinstance(view.controls[idx - 1], ft.Text):
-            is_last = idx >= len(view.controls)
-            next_is_label = (not is_last) and isinstance(view.controls[idx], ft.Text)
-            if is_last or next_is_label:
-                view.controls.pop(idx - 1)
-
     async def delete_qr(self):
         img_path = get_qr_image_path(self.qr_id)
         if img_path:
             os.remove(img_path)
-            self._remove_from_view_with_orphan_label(self.all_view)
-            self._remove_from_view_with_orphan_label(self.pinned_view)
-            self._remove_from_view_with_orphan_label(self.regular_view)
 
         if self.details_bs and self.details_bs in self.page.overlay:
             self.details_bs.open = False
@@ -1151,13 +1196,9 @@ class QRCodes:
             await asyncio.sleep(0.1)
             self.page.overlay.remove(self.details_bs)
 
-        self.details_main_page_view.alignment = ft.MainAxisAlignment.CENTER
-        self.details_main_page_view.content.controls[0] = ft.Text(value=tr("Click on an item to view details!"), font_family="MaterialRoundedBold", size=16, color=ft.Colors.GREY_500)
+        self.details_main_page_view.content = details_placeholder()
         self.page.pop_dialog()
-        self.page.update()
-        if not self.all_view.controls:
-            self.tip_text.visible = True
-            self.page.update()
+        self.load_qrs_func()
 
     def download_qr_action(self):
         self.filetext = ft.TextField(
@@ -1172,7 +1213,6 @@ class QRCodes:
         )
         download_dialog = ft.AlertDialog(
             title=ft.Text(tr("Export Options")),
-            on_dismiss=lambda e: self.handle_download_dialog_dismissed(),
             alignment=ft.Alignment.CENTER,
             content=ft.Column(
                 alignment=ft.Alignment.CENTER,
@@ -1234,160 +1274,67 @@ class QRCodes:
         )   
         self.page.show_dialog(download_dialog)
 
-    def handle_download_dialog_dismissed(self):
-        self.filetext.value = ""
+    def _export_filename(self):
+        """The name typed in the export dialog, or None after asking for one."""
+        if not self.filetext.value:
+            show_message(self.page, tr("Filename required"), tr("Please enter a filename first"))
+            return None
+        return self.filetext.value
+
+    async def _pick_folder_and_export_image(self, filename, initial_directory):
+        folder_path = await ft.FilePicker().get_directory_path(
+            dialog_title=tr("Select folder to export QR"), initial_directory=initial_directory
+        )
+        if folder_path:
+            self.page.pop_dialog()
+            await self._export_image(filename, folder_path)
+
+    async def _export_image(self, filename, folder_path):
+        def copy_image():
+            src = get_qr_image_path(self.qr_id)
+            if src is None:
+                raise FileNotFoundError(tr("QR file not found in app data"))
+            destination = free_path(folder_path, filename, os.path.splitext(src)[1])
+            shutil.copy(src, destination)
+            return tr("Export Complete!"), tr("Success!"), tr("QR exported to {folder_path}", folder_path=destination), False
+
+        await run_with_progress(self.page, tr("Exporting QR..."), copy_image)
 
     async def export_to_gallery(self):
-        src = get_qr_image_path(self.qr_id)
-        if src is None:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("QR file not found in internal folder")), title=ft.Text(tr("Error")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
+        filename = self._export_filename()
+        if filename is None:
             return
-        if not self.filetext.value:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("Please enter a filename first")), title=ft.Text(tr("Filename required")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
-            return        
-        self.page.pop_dialog()
 
-        if platform.system() == "Android":
-            notice_dialog = ft.AlertDialog(
-                title=ft.Text(tr("Save to gallery")),
-                alignment=ft.Alignment.CENTER,
-                content=ft.Text(
-                    tr("Android will now ask you where to save the image.\n"
-                    "Choose the 'Pictures', 'DCIM' or 'Camera' folder so it shows up in your gallery app.")
-                ),
-                actions=[
-                    ft.TextButton(tr("Cancel"), on_click=lambda e: self.page.pop_dialog()),
-                    ft.TextButton(tr("Continue"), on_click=lambda e: [self.page.pop_dialog(), asyncio.ensure_future(self._export_to_gallery_picker(src))]),
-                ],
-                actions_alignment="end",
-                open=True,
-            )
-            self.page.show_dialog(notice_dialog)
-            await asyncio.sleep(0.1)
-        else:
-            await self._export_to_gallery_direct(src)
-
-    async def _export_to_gallery_direct(self, src):
-        folder_path = get_pictures_folder()
-        load_dialog = self.progress_dialog(tr("Exporting QR..."))
-        self.page.show_dialog(load_dialog)
-        self.page.update()
-
-        await asyncio.sleep(0.1)
-
-        src_ext = os.path.splitext(src)[1]
-
-        try:
-            shutil.copy(src, f"{folder_path}/{self.filetext.value}{src_ext}")
-
-            load_dialog.title.value = tr("Export Complete!")
-            load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CHECK, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.SECONDARY_CONTAINER, icon_color=ft.Colors.PRIMARY))
-            load_dialog.content.controls[1] = ft.Text(value=tr("Success!"), size=16, color=ft.Colors.PRIMARY)
-            load_dialog.content.controls[2] = ft.Text(value=tr("QR exported to {folder_path}", folder_path=folder_path), size=14, color=ft.Colors.GREY_600)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            self.page.update()
-
-        except Exception as ex:
-            load_dialog.title.value = tr("Error")
-            load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.RED_200, icon_color=ft.Colors.RED_600))
-            load_dialog.content.controls[1] = ft.Text(value=tr("Error: {exception}", exception=ex), size=16, color=ft.Colors.RED_600)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            self.page.update()
-
-    async def _export_to_gallery_picker(self, src):
-        src = get_qr_image_path(self.qr_id)
-        if src is None:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("QR file not found in app data")), title=ft.Text(tr("Error")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
+        if platform.system() != "Android":
+            self.page.pop_dialog()
+            await self._export_image(filename, get_pictures_folder())
             return
-        if not self.filetext.value:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("Please enter a filename first")), title=ft.Text(tr("Filename required")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
-            return
-        
-        folder_path = await ft.FilePicker().get_directory_path(
-            dialog_title=tr("Select folder to export QR"), initial_directory=get_pictures_folder()
-        )
-        if not folder_path:
-            return
-        
-        self.page.pop_dialog() 
-        load_dialog = self.progress_dialog(tr("Exporting QR..."))
-        self.page.show_dialog(load_dialog)
-        self.page.update()
-        
-        await asyncio.sleep(0.1)
-        
-        src_ext = os.path.splitext(src)[1]
-        
-        try:
-            shutil.copy(src, f"{folder_path}/{self.filetext.value}{src_ext}")
-        
-            load_dialog.title.value = tr("Export Complete!")
-            load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CHECK, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.SECONDARY_CONTAINER, icon_color=ft.Colors.PRIMARY))
-            load_dialog.content.controls[1] = ft.Text(value=tr("Success!"), size=16, color=ft.Colors.PRIMARY)
-            load_dialog.content.controls[2] = ft.Text(value=tr("QR exported to {folder_path}", folder_path=folder_path), size=14, color=ft.Colors.GREY_600)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            self.page.update()
-        except Exception as ex:
-            load_dialog.title.value = tr("Error")
-            load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.RED_200, icon_color=ft.Colors.RED_600))
-            load_dialog.content.controls[1] = ft.Text(value=tr("Error: {exception}", exception=ex), size=16, color=ft.Colors.RED_600)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            self.page.update()
+
+        self.page.show_dialog(ft.AlertDialog(
+            title=ft.Text(tr("Save to gallery")),
+            alignment=ft.Alignment.CENTER,
+            content=ft.Text(
+                tr("Android will now ask you where to save the image.\n"
+                "Choose the 'Pictures', 'DCIM' or 'Camera' folder so it shows up in your gallery app.")
+            ),
+            actions=[
+                ft.TextButton(tr("Cancel"), on_click=lambda e: self.page.pop_dialog()),
+                ft.TextButton(tr("Continue"), on_click=lambda e: [self.page.pop_dialog(), asyncio.ensure_future(self._pick_folder_and_export_image(filename, get_pictures_folder()))]),
+            ],
+            actions_alignment="end",
+        ))
 
     async def export_to_folder(self):
-        default_dir = get_default_browse_dir()
-    
-        src = get_qr_image_path(self.qr_id)
-        if src is None:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("QR file not found in app data")), title=ft.Text(tr("Error")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
-            return
-        if not self.filetext.value:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("Please enter a filename first")), title=ft.Text(tr("Filename required")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
-            return
-
-        folder_path = await ft.FilePicker().get_directory_path(
-            dialog_title=tr("Select folder to export QR"), initial_directory=default_dir
-        )
-        if not folder_path:
-            return
-
-        self.page.pop_dialog() 
-        load_dialog = self.progress_dialog(tr("Exporting QR..."))
-        self.page.show_dialog(load_dialog)
-        self.page.update()
-    
-        await asyncio.sleep(0.1)
-
-        src_ext = os.path.splitext(src)[1]
-
-        try:
-            shutil.copy(src, f"{folder_path}/{self.filetext.value}{src_ext}")
-
-            load_dialog.title.value = tr("Export Complete!")
-            load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CHECK, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.SECONDARY_CONTAINER, icon_color=ft.Colors.PRIMARY))
-            load_dialog.content.controls[1] = ft.Text(value=tr("Success!"), size=16, color=ft.Colors.PRIMARY)
-            load_dialog.content.controls[2] = ft.Text(value=tr("QR exported to {folder_path}", folder_path=folder_path), size=14, color=ft.Colors.GREY_600)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            self.page.update()
-        except Exception as ex:
-            load_dialog.title.value = tr("Error")
-            load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.RED_200, icon_color=ft.Colors.RED_600))
-            load_dialog.content.controls[1] = ft.Text(value=tr("Error: {exception}", exception=ex), size=16, color=ft.Colors.RED_600)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            self.page.update()
+        filename = self._export_filename()
+        if filename is not None:
+            await self._pick_folder_and_export_image(filename, get_default_browse_dir())
 
     async def export_to_stl(self):
-        if not self.filetext.value:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("Please enter a filename first")), title=ft.Text(tr("Filename required")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
+        filename = self._export_filename()
+        if filename is None:
             return
 
-        invert_dialog = ft.AlertDialog(
+        self.page.show_dialog(ft.AlertDialog(
             title=ft.Text(tr("Invert 3D model?")),
             alignment=ft.Alignment.CENTER,
             content=ft.Column(
@@ -1404,109 +1351,41 @@ class QRCodes:
                 ],
             ),
             actions=[
-                ft.TextButton(tr("No, keep as is"), on_click=lambda e: self._continue_stl_export(False)),
-                ft.TextButton(tr("Yes, invert"), on_click=lambda e: self._continue_stl_export(True)),
+                ft.TextButton(tr("No, keep as is"), on_click=lambda e: self._continue_stl_export(filename, False)),
+                ft.TextButton(tr("Yes, invert"), on_click=lambda e: self._continue_stl_export(filename, True)),
             ],
-            open=True,
-        )
-        self.page.show_dialog(invert_dialog)
+        ))
 
-    def _continue_stl_export(self, invert):
-        self.stl_invert = invert
+    def _continue_stl_export(self, filename, invert):
         self.page.pop_dialog()
-        asyncio.ensure_future(self._pick_folder_and_export_stl())
+        asyncio.ensure_future(self._pick_folder_and_export_stl(filename, invert))
 
-    def progress_dialog(self,title):
-        dialog = ft.AlertDialog(
-            title=ft.Text(title),
-            modal=True,
-            content=ft.Column(
-                horizontal_alignment="center",
-                tight=True,
-                controls=[
-                    ft.Text(value=tr("Please hang tight, it may take a few seconds.\nDon't close the app."), size=13, color=ft.Colors.GREY_500,margin=ft.Margin.only(bottom=10)),
-                    ft.ProgressRing(),
-                    ft.Container(visible=False),
-                ]
-            ),
-            actions=[ft.TextButton(tr("Close"), on_click=lambda e: self.page.pop_dialog(), visible=False)],
-        )
-
-        return dialog
-
-    async def _pick_folder_and_export_stl(self):
-        default_dir = get_default_browse_dir()
-
+    async def _pick_folder_and_export_stl(self, filename, invert):
         folder_path = await ft.FilePicker().get_directory_path(
-            dialog_title=tr("Select folder to export STL"), initial_directory=default_dir
+            dialog_title=tr("Select folder to export STL"), initial_directory=get_default_browse_dir()
         )
         if not folder_path:
             return
-
         self.page.pop_dialog()
-        load_dialog = self.progress_dialog(tr("Exporting STL..."))
-        self.page.show_dialog(load_dialog)
-        self.page.update()
 
-        await asyncio.sleep(0.1)
+        def build_stl():
+            destination_path = free_path(folder_path, filename.removesuffix(".stl"), ".stl")
+            StlBuilder(self.qr_id, invert=invert).generate_stl(destination_path)
+            return tr("STL Complete!"), tr("Success!"), tr("STL exported to {destination_path}", destination_path=destination_path), False
 
-        filename = self.filetext.value if self.filetext.value.endswith(".stl") else f"{self.filetext.value}.stl"
-        destination_path = os.path.join(folder_path, filename)
-
-        try:
-            builder = StlBuilder(self.qr_id, invert=self.stl_invert)
-            builder.generate_stl(destination_path)
-
-            load_dialog.title.value = tr("STL Complete!")
-            load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CHECK, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.SECONDARY_CONTAINER, icon_color=ft.Colors.PRIMARY))
-            load_dialog.content.controls[1] = ft.Text(value=tr("Success!"), size=16, color=ft.Colors.PRIMARY)
-            load_dialog.content.controls[2] = ft.Text(value=tr("STL exported to {destination_path}", destination_path=destination_path), size=14, color=ft.Colors.GREY_600)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            self.page.update()
-        except Exception as ex:
-            load_dialog.title.value = tr("Error")
-            load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.RED_200, icon_color=ft.Colors.RED_600))
-            load_dialog.content.controls[1] = ft.Text(value=tr("Error: {exception}", exception=ex), size=16, color=ft.Colors.RED_600)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            self.page.update()
+        await run_with_progress(self.page, tr("Exporting STL..."), build_stl)
 
     def pin_triggered(self):
         current_path = get_qr_image_path(self.qr_id)
-        self.pin_state = current_path is not None and os.path.dirname(current_path) != PINNED_DIR
-        if self.pin_state:
-            self.pin_qr_action()
-        else:
-            self.unpin_qr_action()
+        if current_path is None:
+            show_message(self.page, tr("Error"), tr("QR file not found"))
+            return
+        pinned = os.path.dirname(current_path) != PINNED_DIR
+        self.pin_button.icon = ft.Icons.PUSH_PIN_ROUNDED if pinned else ft.Icons.PUSH_PIN_OUTLINED
+        shutil.move(current_path, os.path.join(PINNED_DIR if pinned else QR_DIR, os.path.basename(current_path)))
+        self.load_qrs_func()
 
-    def pin_qr_action(self):
-        self.pin_button.icon = ft.Icons.PUSH_PIN_ROUNDED
-        current_path = get_qr_image_path(self.qr_id)
-        ext = os.path.splitext(current_path)[1]
-        shutil.move(current_path, os.path.join(PINNED_DIR, f"{self.qr_id}{ext}"))
-        if self.main_container in self.regular_view.controls:
-            self.regular_view.controls.remove(self.main_container)
-        if self.main_container in self.all_view.controls:
-            self.all_view.controls.remove(self.main_container)
-        self.qrpath = get_qr_image_path(self.qr_id)
-        self.display_qr(True)
-        #self.clean_bs_up(self.details_bs)
-
-    def unpin_qr_action(self):
-        self.pin_button.icon = ft.Icons.PUSH_PIN_OUTLINED
-        os.makedirs(QR_DIR, exist_ok=True)
-        current_path = get_qr_image_path(self.qr_id)
-        ext = os.path.splitext(current_path)[1]
-        shutil.move(current_path, os.path.join(QR_DIR, f"{self.qr_id}{ext}"))
-        if self.main_container in self.pinned_view.controls:
-            self.pinned_view.controls.remove(self.main_container)
-        if self.main_container in self.all_view.controls:
-            self.all_view.controls.remove(self.main_container)
-        self.qrpath = get_qr_image_path(self.qr_id)
-        self.display_qr(False)
-        #self.clean_bs_up(self.details_bs)
-    def _detail_tile(self, icon, value, label, top=8, bottom=8):
+    def _detail_tile(self, icon, value, label, top=8, bottom=8, label_color=ft.Colors.GREY_500):
         """One row of the details view: icon, value, caption and a copy button."""
         return ft.Container(
             bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
@@ -1529,7 +1408,7 @@ class QRCodes:
                     ),
                     ft.Column(spacing=-3, expand=True, controls=[
                         ft.Text(value=value, size=20, color=ft.Colors.INVERSE_SURFACE, style=ft.TextStyle(weight=ft.FontWeight.BOLD)),
-                        ft.Text(value=label, size=15, color=ft.Colors.GREY_500, style=ft.TextStyle(weight=ft.FontWeight.W_200)),
+                        ft.Text(value=label, size=15, color=label_color, style=ft.TextStyle(weight=ft.FontWeight.W_200)),
                     ]),
                     self.copy_content_btn(value),
                 ]
@@ -1539,7 +1418,7 @@ class QRCodes:
     def data_unpacker(self):
         url = self.url or ""
         try:
-            rows = qr_detail_rows(*parse_qr_content(url)) or [(ft.Icons.TEXT_FIELDS_ROUNDED, url, tr("Content"))]
+            rows = qr_detail_rows(*parse_qr_content(url)) or [(ft.Icons.TEXT_FIELDS_ROUNDED, url or tr("This code could not be read"), tr("Content"))]
             layout = ft.Column(
                 spacing=3,
                 tight=True,
@@ -1572,32 +1451,8 @@ class QRCodes:
                 tight=True,
                 controls=[
                     ft.Container(
-                        bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH, 
-                        width=600,
                         margin=ft.Margin.only(left=20, right=20),
-                        align=ft.Alignment.CENTER,
-                        padding=20,
-                        border_radius=ft.BorderRadius.only(top_left=30, top_right=30, bottom_left=30, bottom_right=30),
-                        content=ft.Row(
-                            controls=[
-                                ft.IconButton(
-                                    disabled=True,
-                                    icon=ft.Icons.TEXT_FIELDS_ROUNDED,
-                                    style=ft.ButtonStyle(
-                                        shape=ft.CircleBorder(), 
-                                        padding=10, 
-                                        bgcolor=ft.Colors.SECONDARY_CONTAINER, 
-                                        icon_color=ft.Colors.PRIMARY, 
-                                        icon_size=20
-                                    )
-                                ),
-                                ft.Column(spacing=-3,expand=True,controls=[
-                                    ft.Text(value=url, size=20, color=ft.Colors.INVERSE_SURFACE, style=ft.TextStyle(weight=ft.FontWeight.BOLD)),
-                                    ft.Text(value=tr("Failed to unpack, raw content shown"), size=15, color=ft.Colors.RED_500, style=ft.TextStyle(weight=ft.FontWeight.W_200)),
-                                ]),
-                                self.copy_content_btn(url),
-                            ]
-                        ),
+                        content=self._detail_tile(ft.Icons.TEXT_FIELDS_ROUNDED, url, tr("Failed to unpack, raw content shown"), top=30, bottom=30, label_color=ft.Colors.RED_500),
                     ),
                     ft.Container(
                         content=ft.Row(controls=[
@@ -1881,7 +1736,7 @@ class QRCodes:
             ]
         )    
 
-        if self.page.width < 1050:
+        if self.page.width <= 1050:  # same limit as on_resize, which hides the side panel
             if self.details_bs and self.details_bs in self.page.overlay:
                 self.page.overlay.remove(self.details_bs)
             bs = ft.BottomSheet(
@@ -1943,52 +1798,36 @@ class QRCodes:
 
     def edit_tag_name(self, new_tag_name):
         if not new_tag_name:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("Tag name cannot be empty")), title=ft.Text(tr("Error")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
+            show_message(self.page, tr("Error"), tr("Tag name cannot be empty"))
             return
-    
+
         if new_tag_name == self.tag_name:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("Please enter a different tag name")), title=ft.Text(tr("Error")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
+            show_message(self.page, tr("Error"), tr("Please enter a different tag name"))
             return
 
-        if any(c in new_tag_name for c in '\\/:*"<>|'+"'"):
-            self.page.show_dialog(ft.AlertDialog(
-                title=ft.Text(tr("Error")),
-                content=ft.Text(tr("The name contains invalid characters.") + " (\\ / : * \\ < > | ' \")"),
-                actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())],
-            ))
+        if not valid_name(self.page, new_tag_name):
             return
-    
+
         if get_qr_image_path(new_tag_name) is not None:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("A QR with this tag name already exists")), title=ft.Text(tr("Error")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
+            show_message(self.page, tr("Error"), tr("A QR with this tag name already exists"))
             return
-    
+
         old_path = get_qr_image_path(self.qr_id)
+        if old_path is None:
+            show_message(self.page, tr("Error"), tr("QR file not found"))
+            return
         ext = os.path.splitext(old_path)[1]
-        new_path = os.path.join(os.path.dirname(old_path), f"{new_tag_name}{ext}")
         try:
-            os.rename(old_path, new_path)
+            os.rename(old_path, os.path.join(os.path.dirname(old_path), f"{new_tag_name}{ext}"))
+        except OSError as e:
+            show_message(self.page, tr("Error"), tr("Failed to rename QR: {e}", e=e))
+            return
 
-            self.tag_name = new_tag_name
-            self.qr_id = new_tag_name
-            self.qrpath = new_path
-
-            self.main_container.controls[0].title.value = new_tag_name
-            self.grid_title.value = new_tag_name
-            self.grid_image.src = new_path
-
-            self.page.pop_dialog()
-            self.page.run_task(self._reopen)
-            self.page.update()
-        except Exception as e:
-            self.page.show_dialog(
-                ft.AlertDialog(
-                    content=ft.Text(tr("Failed to rename QR: {e}", e=e)), 
-                    title=ft.Text(tr("Error")), 
-                    actions=[
-                        ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())
-                        ]
-                    )
-                )
+        self.tag_name = new_tag_name
+        self.qr_id = new_tag_name
+        self.page.pop_dialog()
+        self.load_qrs_func()
+        self.page.run_task(self._reopen)
 
     def copy_content_btn(self, content, small=False):
         async def copy_text_to_clipboard(text):
@@ -2038,22 +1877,20 @@ class QRCodes:
 
     async def do_share_files_from_paths(self):
         if self.page.web:
-            self.status.value = "File sharing from paths is not supported on the web."
             return
 
         file_path = get_qr_image_path(self.qr_id)
         if file_path is None:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("QR file not found")), title=ft.Text(tr("Error")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
+            show_message(self.page, tr("Error"), tr("QR file not found"))
             return
 
         try:
-            result = await self.share.share_files(
+            await self.share.share_files(
                 [ft.ShareFile.from_path(os.path.abspath(file_path))],
                 text=tr("Shared via QuickeR: {name}", name=self._leading_icon_and_name()[1]),
             )
-            self.status.value = f"Share status: {result.status}"
         except Exception as ex:
-            self.page.show_dialog(ft.AlertDialog(content=ft.Text(tr("Share not supported on this platform: {ex}", ex=ex)), title=ft.Text(tr("Error")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: self.page.pop_dialog())]))
+            show_message(self.page, tr("Error"), tr("Share not supported on this platform: {ex}", ex=ex))
 
 
 # ---------------------------------------------------------------------------
@@ -2061,14 +1898,12 @@ class QRCodes:
 # ---------------------------------------------------------------------------
 
 def main(page: ft.Page, show_settings=False):
-    set_language(read_saved_language())
+    set_language(read_settings()["Language"])
     page.title = "QuickeR"
 
     last_qr_image = {"img": None}
     _debounce_task = {"task": None}
     logo_image_path = {"path": None}
-    logo_picker_ref = {"instance": None}
-    qr_content = {"content": "https://"}
 
     page.fonts = {
         "MaterialRounded": "GoogleSansFlex.ttf",
@@ -2127,20 +1962,46 @@ def main(page: ft.Page, show_settings=False):
     # -------------------------------------------------------------
     # General utilities
     # -------------------------------------------------------------
-    def json_reader():
-        try:
-            with open(SETTINGS_PATH, "r", encoding="utf-8") as file:
-                return json.load(file)
-        except FileNotFoundError:
-            print(f"Error: Could not find the JSON file at {SETTINGS_PATH}")
-            return None
-    
-    def json_writer(data):
-        with open(SETTINGS_PATH, "w", encoding="utf-8") as file:
-            json.dump(data, file, indent=4, ensure_ascii=False)
-
     def build_tutorial():
         tutorial = {"Tutorial": False}
+
+        def back_button():
+            return ft.Button(
+                align=ft.Alignment.TOP_LEFT,
+                margin=ft.Margin.only(left=10, top=10),
+                content=tr("Back"),
+                style=ft.ButtonStyle(elevation=0, shadow_color=ft.Colors.TRANSPARENT, bgcolor=ft.Colors.SECONDARY_CONTAINER),
+                icon=ft.Icons.ARROW_BACK_ROUNDED,
+                on_click=lambda e: change_screen(-1)
+            )
+
+        def forward_button(label, action):
+            return ft.Button(
+                width=400,
+                on_click=lambda e: action(),
+                content=ft.Row(
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    controls=[
+                        ft.Text(label,size=20, weight=ft.FontWeight.BOLD),
+                        ft.Icon(icon=ft.Icons.ARROW_FORWARD_ROUNDED, size=25)
+                    ]
+                ),
+                margin=10,
+                style=ft.ButtonStyle(
+                    shape=ft.RoundedRectangleBorder(radius=20),
+                    color=ft.Colors.SURFACE,
+                    overlay_color=ft.Colors.ON_PRIMARY_CONTAINER,
+                    bgcolor=ft.Colors.PRIMARY,
+                    padding=20
+                )
+            )
+
+        def next_screen():
+            change_screen(1)
+
+        def finish_tutorial():
+            write_settings({**read_settings(), "First_run": False})
+            render_tutorial()
         
         intro_screen_1 = ft.Column(
             offset=ft.Offset(0, 0),
@@ -2195,26 +2056,7 @@ def main(page: ft.Page, show_settings=False):
                         ]
                     )
                 ),
-                ft.Button(
-                    width=400,
-                    on_click=lambda e: change_views(tutorial["Tutorial"]),
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        controls=[
-                            ft.Text(tr("Get Started"),size=20, weight=ft.FontWeight.BOLD),
-                            ft.Icon(icon=ft.Icons.ARROW_FORWARD_ROUNDED, size=25)
-                        ]
-                    ),
-                    margin=10,
-                    disabled=False,
-                    style=ft.ButtonStyle(
-                        shape=ft.RoundedRectangleBorder(radius=20), 
-                        color=ft.Colors.SURFACE, 
-                        overlay_color=ft.Colors.ON_PRIMARY_CONTAINER,
-                        bgcolor=ft.Colors.PRIMARY, 
-                        padding=20
-                    )
-                ),
+                forward_button(tr("Get Started"), next_screen),
             ]
         )
 
@@ -2225,14 +2067,7 @@ def main(page: ft.Page, show_settings=False):
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             alignment=ft.MainAxisAlignment.CENTER,
             controls=[
-                ft.Button(
-                    align=ft.Alignment.TOP_LEFT,
-                    margin=ft.Margin.only(left=10, top=10),
-                    content=tr("Back"),
-                    style=ft.ButtonStyle(elevation=0, shadow_color=ft.Colors.TRANSPARENT, bgcolor=ft.Colors.SECONDARY_CONTAINER),
-                    icon=ft.Icons.ARROW_BACK_ROUNDED,
-                    on_click=lambda e: invert_change_views(tutorial["Tutorial"])
-                ),
+                back_button(),
                 ft.Container(
                     expand=True,
                     content=ft.Column(
@@ -2264,7 +2099,6 @@ def main(page: ft.Page, show_settings=False):
                                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH, collapsed_bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
                                         margin=ft.Margin.only(bottom=5),
                                         width=600,
-                                        on_change=lambda e: autocollapse_expansion_tiles(e),
                                         align=ft.Alignment.CENTER,
                                         controls_padding=ft.Padding.only(left=20, right=20, top=10, bottom=20), 
                                         tile_padding=ft.Padding.only(left=20, right=20, top=10, bottom=10),
@@ -2295,7 +2129,6 @@ def main(page: ft.Page, show_settings=False):
                                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH, collapsed_bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
                                         margin=ft.Margin.only(bottom=5,top=-12),
                                         width=600,
-                                        on_change=lambda e: autocollapse_expansion_tiles(e),
                                         align=ft.Alignment.CENTER,
                                         controls_padding=ft.Padding.only(left=20, right=20, top=10, bottom=20), 
                                         tile_padding=ft.Padding.only(left=20, right=20, top=10, bottom=10),
@@ -2327,26 +2160,7 @@ def main(page: ft.Page, show_settings=False):
                         ]
                     )
                 ),
-                ft.Button(
-                    width=400,
-                    on_click=lambda e: change_views(tutorial["Tutorial"]),
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        controls=[
-                            ft.Text(tr("Next"),size=20, weight=ft.FontWeight.BOLD),
-                            ft.Icon(icon=ft.Icons.ARROW_FORWARD_ROUNDED, size=25)
-                        ]
-                    ),
-                    margin=10,
-                    disabled=False,
-                    style=ft.ButtonStyle(
-                        shape=ft.RoundedRectangleBorder(radius=20), 
-                        color=ft.Colors.SURFACE, 
-                        overlay_color=ft.Colors.ON_PRIMARY_CONTAINER,
-                        bgcolor=ft.Colors.PRIMARY, 
-                        padding=20
-                    )
-                ), 
+                forward_button(tr("Next"), next_screen),
         
             ]
         )
@@ -2358,14 +2172,7 @@ def main(page: ft.Page, show_settings=False):
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             alignment=ft.MainAxisAlignment.CENTER,
             controls=[
-                ft.Button(
-                    align=ft.Alignment.TOP_LEFT,
-                    margin=ft.Margin.only(left=10, top=10),
-                    content=tr("Back"),
-                    style=ft.ButtonStyle(elevation=0, shadow_color=ft.Colors.TRANSPARENT, bgcolor=ft.Colors.SECONDARY_CONTAINER),
-                    icon=ft.Icons.ARROW_BACK_ROUNDED,
-                    on_click=lambda e: invert_change_views(tutorial["Tutorial"])
-                ),
+                back_button(),
                 ft.Container(
                     expand=True,
                     content=ft.Column(
@@ -2402,7 +2209,7 @@ def main(page: ft.Page, show_settings=False):
                     controls=[
                         ft.Button(
                             expand=True,
-                            on_click=lambda e: tutorial_true(),
+                            on_click=lambda e: choose_tutorial(True),
                             content=ft.Row(
                                 alignment=ft.MainAxisAlignment.CENTER,
                                 controls=[
@@ -2423,7 +2230,7 @@ def main(page: ft.Page, show_settings=False):
                             width=50,
                             height=50,
                             icon=ft.Icons.CLOSE_ROUNDED,
-                            on_click=lambda e: tutorial_false(),
+                            on_click=lambda e: choose_tutorial(False),
                             style=ft.ButtonStyle(
                                 shape=ft.RoundedRectangleBorder(radius=20,side=ft.BorderSide(color=ft.Colors.PRIMARY, width=1)), 
                                 color=ft.Colors.PRIMARY, 
@@ -2444,14 +2251,7 @@ def main(page: ft.Page, show_settings=False):
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             alignment=ft.MainAxisAlignment.CENTER,
             controls=[
-                ft.Button(
-                    align=ft.Alignment.TOP_LEFT,
-                    margin=ft.Margin.only(left=10, top=10),
-                    content=tr("Back"),
-                    style=ft.ButtonStyle(elevation=0, shadow_color=ft.Colors.TRANSPARENT, bgcolor=ft.Colors.SECONDARY_CONTAINER),
-                    icon=ft.Icons.ARROW_BACK_ROUNDED,
-                    on_click=lambda e: invert_change_views(tutorial["Tutorial"])
-                ),
+                back_button(),
                 ft.Container(
                     expand=True,
                     content=ft.Column(
@@ -2534,26 +2334,7 @@ def main(page: ft.Page, show_settings=False):
                         ]
                     )
                 ),
-                ft.Button(
-                    width=400,
-                    on_click=lambda e: change_views(tutorial["Tutorial"]),
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        controls=[
-                            ft.Text(tr("Next"),size=20, weight=ft.FontWeight.BOLD),
-                            ft.Icon(icon=ft.Icons.ARROW_FORWARD_ROUNDED, size=25)
-                        ]
-                    ),
-                    margin=10,
-                    disabled=False,
-                    style=ft.ButtonStyle(
-                        shape=ft.RoundedRectangleBorder(radius=20), 
-                        color=ft.Colors.SURFACE, 
-                        overlay_color=ft.Colors.ON_PRIMARY_CONTAINER,
-                        bgcolor=ft.Colors.PRIMARY, 
-                        padding=20
-                    )
-                ), 
+                forward_button(tr("Next"), next_screen),
             ]
         )
         
@@ -2564,14 +2345,7 @@ def main(page: ft.Page, show_settings=False):
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             alignment=ft.MainAxisAlignment.CENTER,
             controls=[
-                ft.Button(
-                    align=ft.Alignment.TOP_LEFT,
-                    margin=ft.Margin.only(left=10, top=10),
-                    content=tr("Back"),
-                    style=ft.ButtonStyle(elevation=0, shadow_color=ft.Colors.TRANSPARENT, bgcolor=ft.Colors.SECONDARY_CONTAINER),
-                    icon=ft.Icons.ARROW_BACK_ROUNDED,
-                    on_click=lambda e: invert_change_views(tutorial["Tutorial"])
-                ),
+                back_button(),
                 ft.Container(
                     expand=True,
                     content=ft.Column(
@@ -2641,26 +2415,7 @@ def main(page: ft.Page, show_settings=False):
                         ]
                     )
                 ),
-                ft.Button(
-                    width=400,
-                    on_click=lambda e: change_views(tutorial["Tutorial"]),
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        controls=[
-                            ft.Text(tr("Next"),size=20, weight=ft.FontWeight.BOLD),
-                            ft.Icon(icon=ft.Icons.ARROW_FORWARD_ROUNDED, size=25)
-                        ]
-                    ),
-                    margin=10,
-                    disabled=False,
-                    style=ft.ButtonStyle(
-                        shape=ft.RoundedRectangleBorder(radius=20), 
-                        color=ft.Colors.SURFACE, 
-                        overlay_color=ft.Colors.ON_PRIMARY_CONTAINER,
-                        bgcolor=ft.Colors.PRIMARY, 
-                        padding=20
-                    )
-                ), 
+                forward_button(tr("Next"), next_screen),
             ]
         )
         
@@ -2671,14 +2426,7 @@ def main(page: ft.Page, show_settings=False):
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             alignment=ft.MainAxisAlignment.CENTER,
             controls=[
-                ft.Button(
-                    align=ft.Alignment.TOP_LEFT,
-                    margin=ft.Margin.only(left=10, top=10),
-                    content=tr("Back"),
-                    style=ft.ButtonStyle(elevation=0, shadow_color=ft.Colors.TRANSPARENT, bgcolor=ft.Colors.SECONDARY_CONTAINER),
-                    icon=ft.Icons.ARROW_BACK_ROUNDED,
-                    on_click=lambda e: invert_change_views(tutorial["Tutorial"])
-                ),
+                back_button(),
                 ft.Container(
                     expand=True,
                     content=ft.Column(
@@ -2724,26 +2472,7 @@ def main(page: ft.Page, show_settings=False):
                         ]
                     )
                 ),
-                ft.Button(
-                    width=400,
-                    on_click=lambda e: change_views(tutorial["Tutorial"]),
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        controls=[
-                            ft.Text(tr("Next"),size=20, weight=ft.FontWeight.BOLD),
-                            ft.Icon(icon=ft.Icons.ARROW_FORWARD_ROUNDED, size=25)
-                        ]
-                    ),
-                    margin=10,
-                    disabled=False,
-                    style=ft.ButtonStyle(
-                        shape=ft.RoundedRectangleBorder(radius=20), 
-                        color=ft.Colors.SURFACE, 
-                        overlay_color=ft.Colors.ON_PRIMARY_CONTAINER,
-                        bgcolor=ft.Colors.PRIMARY, 
-                        padding=20
-                    )
-                ), 
+                forward_button(tr("Next"), next_screen),
             ]
         )
         
@@ -2754,14 +2483,7 @@ def main(page: ft.Page, show_settings=False):
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             alignment=ft.MainAxisAlignment.CENTER,
             controls=[
-                ft.Button(
-                    align=ft.Alignment.TOP_LEFT,
-                    margin=ft.Margin.only(left=10, top=10),
-                    content=tr("Back"),
-                    style=ft.ButtonStyle(elevation=0, shadow_color=ft.Colors.TRANSPARENT, bgcolor=ft.Colors.SECONDARY_CONTAINER),
-                    icon=ft.Icons.ARROW_BACK_ROUNDED,
-                    on_click=lambda e: invert_change_views(tutorial["Tutorial"])
-                ),
+                back_button(),
                 ft.Container(
                     expand=True,
                     content=ft.Column(
@@ -2831,26 +2553,7 @@ def main(page: ft.Page, show_settings=False):
                         ]
                     )
                 ),
-                ft.Button(
-                    width=400,
-                    on_click=lambda e: change_views(tutorial["Tutorial"]),
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        controls=[
-                            ft.Text(tr("Finish"),size=20, weight=ft.FontWeight.BOLD),
-                            ft.Icon(icon=ft.Icons.ARROW_FORWARD_ROUNDED, size=25)
-                        ]
-                    ),
-                    margin=10,
-                    disabled=False,
-                    style=ft.ButtonStyle(
-                        shape=ft.RoundedRectangleBorder(radius=20), 
-                        color=ft.Colors.SURFACE, 
-                        overlay_color=ft.Colors.ON_PRIMARY_CONTAINER,
-                        bgcolor=ft.Colors.PRIMARY, 
-                        padding=20
-                    )
-                ), 
+                forward_button(tr("Finish"), next_screen),
             ]
         )
         
@@ -2861,14 +2564,7 @@ def main(page: ft.Page, show_settings=False):
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             alignment=ft.MainAxisAlignment.CENTER,
             controls=[
-                ft.Button(
-                    align=ft.Alignment.TOP_LEFT,
-                    margin=ft.Margin.only(left=10,top=10),
-                    content=tr("Back"),
-                    style=ft.ButtonStyle(elevation=0, shadow_color=ft.Colors.TRANSPARENT, bgcolor=ft.Colors.SECONDARY_CONTAINER),
-                    icon=ft.Icons.ARROW_BACK_ROUNDED,
-                    on_click=lambda e: invert_change_views(tutorial["Tutorial"])
-                ),
+                back_button(),
                 ft.Container(
                     expand=True,
                     content=ft.Column(
@@ -2898,26 +2594,7 @@ def main(page: ft.Page, show_settings=False):
                         ]
                     )
                 ),
-                ft.Button(
-                    width=400,
-                    on_click=lambda e: finish_tutorial(),
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        controls=[
-                            ft.Text(tr("Proceed to app"),size=20, weight=ft.FontWeight.BOLD),
-                            ft.Icon(icon=ft.Icons.ARROW_FORWARD_ROUNDED, size=25)
-                        ]
-                    ),
-                    margin=10,
-                    disabled=False,
-                    style=ft.ButtonStyle(
-                        shape=ft.RoundedRectangleBorder(radius=20), 
-                        color=ft.Colors.SURFACE,
-                        overlay_color=ft.Colors.ON_PRIMARY_CONTAINER,
-                        bgcolor=ft.Colors.PRIMARY, 
-                        padding=20
-                    )
-                ), 
+                forward_button(tr("Proceed to app"), finish_tutorial),
             ]
         )
 
@@ -2930,95 +2607,23 @@ def main(page: ft.Page, show_settings=False):
             )
         )
         
-        def tutorial_true():
-            tutorial["Tutorial"] = True
-            change_views(tutorial["Tutorial"])
-        
-        def tutorial_false():
-            tutorial["Tutorial"] = False
-            change_views(tutorial["Tutorial"])
-        
-        def change_views(tutorial):
-            if intro_screen_1.offset == ft.Offset(0, 0):
-                intro_screen_1.offset = ft.Offset(-1, 0)
-                customization_screen.offset = ft.Offset(0, 0)
-                page.update()
-            elif customization_screen.offset == ft.Offset(0, 0):
-                customization_screen.offset = ft.Offset(-1, 0)
-                intro_screen_2.offset = ft.Offset(0, 0)
-                page.update()
-            elif intro_screen_2.offset == ft.Offset(0, 0):
-                intro_screen_2.offset = ft.Offset(-1, 0)
-                if tutorial == False:
-                    intro_screen_3.offset = ft.Offset(0, 0)
-                else:
-                    tutorial_screen_1.offset = ft.Offset(0, 0)
-                page.update()
-            elif tutorial_screen_1.offset == ft.Offset(0, 0):
-                tutorial_screen_1.offset = ft.Offset(-1, 0)
-                tutorial_screen_2.offset = ft.Offset(0, 0)
-                page.update()
-            elif tutorial_screen_2.offset == ft.Offset(0, 0):
-                tutorial_screen_2.offset = ft.Offset(-1, 0)
-                tutorial_screen_3.offset = ft.Offset(0, 0)
-                page.update()
-            elif tutorial_screen_3.offset == ft.Offset(0, 0):
-                tutorial_screen_3.offset = ft.Offset(-1, 0)
-                tutorial_screen_4.offset = ft.Offset(0, 0)
-                page.update()
-            elif intro_screen_3.offset == ft.Offset(0, 0):
-                intro_screen_3.offset = ft.Offset(-1, 0)
-                page.update()
-            elif tutorial_screen_4.offset == ft.Offset(0, 0):
-                tutorial_screen_4.offset = ft.Offset(-1, 0)
-                intro_screen_3.offset = ft.Offset(0, 0)
-                page.update()
-        
-        def invert_change_views(tutorial):
-            if intro_screen_2.offset == ft.Offset(0, 0):
-                intro_screen_2.offset = ft.Offset(1, 0)
-                customization_screen.offset = ft.Offset(0, 0)
-                page.update()
-            elif customization_screen.offset == ft.Offset(0, 0):
-                customization_screen.offset = ft.Offset(1, 0)
-                intro_screen_1.offset = ft.Offset(0, 0)
-                page.update()
-            elif intro_screen_3.offset == ft.Offset(0, 0):
-                intro_screen_3.offset = ft.Offset(1, 0)
-                if tutorial == False:
-                    intro_screen_2.offset = ft.Offset(0, 0)
-                else:
-                    tutorial_screen_4.offset = ft.Offset(0, 0)
-                page.update()
-            elif tutorial_screen_1.offset == ft.Offset(0, 0):
-                tutorial_screen_1.offset = ft.Offset(1, 0)
-                intro_screen_2.offset = ft.Offset(0, 0)
-                page.update()
-            elif tutorial_screen_2.offset == ft.Offset(0, 0):
-                tutorial_screen_2.offset = ft.Offset(1, 0)
-                tutorial_screen_1.offset = ft.Offset(0, 0)
-                page.update()
-            elif tutorial_screen_3.offset == ft.Offset(0, 0):
-                tutorial_screen_3.offset = ft.Offset(1, 0)
-                tutorial_screen_2.offset = ft.Offset(0, 0)
-                page.update()
-            elif tutorial_screen_4.offset == ft.Offset(0, 0):
-                tutorial_screen_4.offset = ft.Offset(1, 0)
-                tutorial_screen_3.offset = ft.Offset(0, 0)
-                page.update()
+        def choose_tutorial(wanted):
+            tutorial["Tutorial"] = wanted
+            next_screen()
 
-        def finish_tutorial():
-            data = json_reader()
-            if data is None:
-                return
-            data["First_run"] = False
-            json_writer(data)
-            render_tutorial()
+        def change_screen(step):
+            """Slides to the next (1) or previous (-1) screen; the lessons only show if wanted."""
+            lessons = [tutorial_screen_1, tutorial_screen_2, tutorial_screen_3, tutorial_screen_4] if tutorial["Tutorial"] else []
+            screens = [intro_screen_1, customization_screen, intro_screen_2, *lessons, intro_screen_3]
+            current = next(i for i, screen in enumerate(screens) if screen.offset == ft.Offset(0, 0))
+            screens[current].offset = ft.Offset(-step, 0)
+            screens[current + step].offset = ft.Offset(0, 0)
+            page.update()
 
         return layout
     
     def render_tutorial(triggered=False):
-        if json_reader()["First_run"] or triggered:
+        if read_settings()["First_run"] or triggered:
             page.controls.clear()
             page.add(build_tutorial())
             page.on_resize = None
@@ -3055,65 +2660,23 @@ def main(page: ft.Page, show_settings=False):
             overview.controls[-1].controls[0].width = int(page.width)
             details_main_page_view.visible = False
 
-    def progress_dialog(title):
-        dialog = ft.AlertDialog(
-            title=ft.Text(title),
-            modal=True,
-            content=ft.Column(
-                horizontal_alignment="center",
-                tight=True,
-                controls=[
-                    ft.Text(value=tr("Please hang tight, it may take a few seconds.\nDon't close the app."), size=13, color=ft.Colors.GREY_500,margin=ft.Margin.only(bottom=10)),
-                    ft.ProgressRing(),
-                    ft.Container(visible=False),
-                ]
-            ),
-            actions=[ft.TextButton(tr("Close"), on_click=lambda e: page.pop_dialog(), visible=False)],
-        )
-
-        return dialog
-
-    def autocollapse_expansion_tiles(e):
-        pass
-        #for control in e.control.parent.controls:
-        #    if isinstance(control, ft.ExpansionTile) and control != e.control and control.expanded == True:
-        #        control.expanded = False
-        #e.control.expanded = True
-        #page.update()
-
     def autocollapse_expansion_tiles_all():
         for control in settings_view.content.controls[0].controls:
             if isinstance(control, ft.ExpansionTile) and  control.expanded == True:
                 control.expanded = False
         page.update()
 
-    def theme_init_loader():
-        read_data = json_reader()
-        if not read_data:
-            return
-        color_string = read_data["Theme_color"]
-        themes_row.color = color_string
-        page.theme = ft.Theme(color_scheme_seed=color_string, font_family="MaterialRounded")
-        page.update()
-
-    def theme_changer(color):
-        data = json_reader()
-        if data is None:
-            return
-        data["Theme_color"] = color
-        json_writer(data)
+    def apply_theme(color):
         themes_row.color = color
         page.theme = ft.Theme(color_scheme_seed=color, font_family="MaterialRounded")
         page.update()
 
-    def appearance_changer(appearance_id):
-        data = json_reader()
-        if data is None:
-            return
-        appearance_map = {1: "System", 2: "Light", 3: "Dark"}
-        if appearance_id in appearance_map:
-            data["Appearance"] = appearance_map[appearance_id]
-        json_writer(data)
+    def theme_changer(color):
+        write_settings({**read_settings(), "Theme_color": color})
+        apply_theme(color)
+
+    def appearance_changer(appearance):
+        write_settings({**read_settings(), "Appearance": appearance})
         appearance_loader()
 
     def style_appearance_buttons(selected_index):
@@ -3133,10 +2696,7 @@ def main(page: ft.Page, show_settings=False):
             button.style = ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=radius))
 
     def appearance_loader():
-        read_data = json_reader()
-        if not read_data:
-            return
-        appearance = read_data["Appearance"]
+        appearance = read_settings()["Appearance"]
         if appearance == "System":
             style_appearance_buttons(0)
             brightness = page.platform_brightness
@@ -3156,8 +2716,7 @@ def main(page: ft.Page, show_settings=False):
         await ft.UrlLauncher().launch_url(ft.Url(url=url_to_open, target=target))
 
     async def check_for_updates():
-        data = json_reader()
-        if data is None or data.get("Check_updates", True) in (False, "False", "false"):
+        if read_settings()["Check_updates"] in (False, "False", "false"):
             return
         current = parse_version(APP_VERSION)
         if current is None:  # dev build (placeholder not replaced)
@@ -3183,39 +2742,24 @@ def main(page: ft.Page, show_settings=False):
         ))
 
     def update_check_changed(value):
-        data = json_reader()
-        if data is None:
-            return
-        data["Check_updates"] = value
-        json_writer(data)
+        write_settings({**read_settings(), "Check_updates": value})
 
     def language_changed(code):
         """Saves the language and rebuilds the whole UI in it."""
-        data = json_reader()
-        if data is None or code == data.get("Language", DEFAULT_LANGUAGE):
+        data = read_settings()
+        if code == data["Language"]:
             return
-        data["Language"] = code
-        json_writer(data)
+        write_settings({**data, "Language": code})
         page.controls.clear()
         page.overlay.clear()
         main(page, show_settings=True)
 
     async def copy_text_to_clipboard(text):
         await ft.Clipboard().set(text)
-        page.show_dialog(ft.AlertDialog(
-            title=ft.Text(tr("Text copied")),
-            content=ft.Text(tr("The text has been copied to the clipboard.")),
-            actions=[ft.TextButton(tr("OK"), on_click=lambda e: page.pop_dialog())],
-            actions_alignment="end",
-        ))
+        show_message(page, tr("Text copied"), tr("The text has been copied to the clipboard."))
 
     def show_no_crash_log():
-        page.show_dialog(ft.AlertDialog(
-            title=ft.Text(tr("No crash logs")),
-            content=ft.Text(tr("QuickeR has not recorded any crash yet.")),
-            actions=[ft.TextButton(tr("OK"), on_click=lambda e: page.pop_dialog())],
-            actions_alignment="end",
-        ))
+        show_message(page, tr("No crash logs"), tr("QuickeR has not recorded any crash yet."))
 
     def read_latest_crash_log():
         path = crash_log.latest_log(LOG_DIR)
@@ -3261,12 +2805,7 @@ def main(page: ft.Page, show_settings=False):
             else:
                 await ft.UrlLauncher().launch_url(Path(path).as_uri())
         except Exception as ex:
-            page.show_dialog(ft.AlertDialog(
-                title=ft.Text(tr("Error")),
-                content=ft.Text(tr("Could not open the crash log: {ex}", ex=ex)),
-                actions=[ft.TextButton(tr("OK"), on_click=lambda e: page.pop_dialog())],
-                actions_alignment="end",
-            ))
+            show_message(page, tr("Error"), tr("Could not open the crash log: {ex}", ex=ex))
 
     def clear_app_data():
         def clear_data_confirmed():
@@ -3278,16 +2817,10 @@ def main(page: ft.Page, show_settings=False):
                 shutil.rmtree(PINNED_DIR)
             os.makedirs(QR_DIR, exist_ok=True)
             os.makedirs(PINNED_DIR, exist_ok=True)
-            all_view.controls.clear()
-            pinned_view.controls.clear()
-            regular_view.controls.clear()
-            details_main_page_view.content = ft.Text(value=tr("Click on an item to view details!"),font_family="MaterialRoundedBold",size=16,color=ft.Colors.GREY_500)
-            details_main_page_view.alignment = ft.MainAxisAlignment.CENTER
-            page.update()
+            details_main_page_view.content = details_placeholder()
             page.pop_dialog()
+            load_qrs()
             page.show_dialog(ft.SnackBar(content=ft.Text(tr("All data cleared successfully.")), show_close_icon=True))
-            if tip_text.visible == False:
-                tip_text.visible = True
 
         page.show_dialog(ft.AlertDialog(
             title=ft.Text(tr("Are you sure you want to clear all data?")),
@@ -3308,96 +2841,48 @@ def main(page: ft.Page, show_settings=False):
         if not folder_path:
             return
 
-        load_dialog = progress_dialog(tr("Exporting codes..."))
-        page.show_dialog(load_dialog)
-        
-        await asyncio.sleep(0.1)
-
-        zip_path = os.path.join(folder_path, "QuickeR_Library.zip")
-
-        try:
+        def write_zip():
+            zip_path = free_path(folder_path, "QuickeR_Library", ".zip")
             with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
                 for directory, arc_folder in [(QR_DIR, "qr_codes"), (PINNED_DIR, "pinned_qr_codes")]:
                     if os.path.exists(directory):
                         for f in os.listdir(directory):
                             if os.path.splitext(f)[1].lower() in ACCEPTED_FILETYPES:
                                 zipf.write(os.path.join(directory, f), arcname=f"{arc_folder}/{f}")
+            return tr("Export Complete!"), tr("Success!"), tr("Library exported to {zip_path}", zip_path=zip_path), False
 
-            load_dialog.title.value = tr("Export Complete!")
-            load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CHECK, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.SECONDARY_CONTAINER, icon_color=ft.Colors.PRIMARY))
-            load_dialog.content.controls[1] = ft.Text(value=tr("Success!"), size=16, color=ft.Colors.PRIMARY)
-            load_dialog.content.controls[2] = ft.Text(value=tr("Library exported to {zip_path}", zip_path=zip_path), size=16,color=ft.Colors.GREY_600)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            page.update()
-
-        except Exception as ex:
-            load_dialog.title.value = tr("Error")
-            load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.RED_200, icon_color=ft.Colors.RED_600))
-            load_dialog.content.controls[1] = ft.Text(value=tr("Error: {exception}", exception=ex), size=16, color=ft.Colors.RED_600)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            page.update()
+        await run_with_progress(page, tr("Exporting codes..."), write_zip)
 
     async def import_library_from_zip():
         files = await ft.FilePicker().pick_files(allowed_extensions=["zip"])
         if not files:
             return
 
-        skipped_files = []
-        load_dialog = progress_dialog(tr("Importing codes..."))
-        page.show_dialog(load_dialog)
-
-        await asyncio.sleep(0.1)
-
-        try:
+        def read_zip():
+            skipped_files = []
             with zipfile.ZipFile(files[0].path, "r") as zipf:
                 for name in zipf.namelist():
-                    if os.path.splitext(name)[1].lower() not in ACCEPTED_FILETYPES:
+                    if name.endswith("/"):
+                        continue
+                    base_name, ext = os.path.splitext(os.path.basename(name))
+                    ext = ext.lower()
+                    # macOS adds hidden "._name.png" files that are not images.
+                    if ext not in ACCEPTED_FILETYPES or base_name.startswith("."):
                         skipped_files.append(name)
                         continue
                     target_dir = PINNED_DIR if name.startswith("pinned_qr_codes/") else QR_DIR
-                    #os.makedirs(target_dir, exist_ok=True)
-
-                    base_name, ext = os.path.splitext(os.path.basename(name))
-                    dest_path = os.path.join(target_dir, f"{base_name}{ext}")
-
-                    counter = 1
-                    while os.path.exists(dest_path):
-                        dest_path = os.path.join(target_dir, f"{base_name}_{counter}{ext}")
-                        counter += 1
-                    
+                    dest_path = os.path.join(target_dir, f"{free_qr_id(base_name)}{ext}")
                     with zipf.open(name) as src, open(dest_path, "wb") as dst:
-                        dst.write(src.read())
-                    all_view.controls.clear()
-                    pinned_view.controls.clear()
-                    regular_view.controls.clear()
-                    load_qrs()
-
+                        shutil.copyfileobj(src, dst)
             if skipped_files:
-                load_dialog.title.value = tr("Import Complete (with skipped files)!")
-                load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.WARNING, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.AMBER_200, icon_color=ft.Colors.AMBER_600))
-                load_dialog.content.controls[1] = ft.Text(value=tr("Success! Some files were skipped:\n{files}", files="\n".join(skipped_files)), size=16, color=ft.Colors.PRIMARY)
-            else:
-                load_dialog.title.value = tr("Import Complete!")
-                load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CHECK, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.SECONDARY_CONTAINER, icon_color=ft.Colors.PRIMARY))
-                load_dialog.content.controls[1] = ft.Text(value=tr("Success!"), size=16, color=ft.Colors.PRIMARY)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            page.update()
+                return tr("Import Complete (with skipped files)!"), tr("Success! Some files were skipped:\n{files}", files="\n".join(skipped_files)), "", True
+            return tr("Import Complete!"), tr("Success!"), "", False
 
-        except Exception as ex:
-            load_dialog.title.value = tr("Error")
-            load_dialog.content.controls[0] = ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.RED_200, icon_color=ft.Colors.RED_600))
-            load_dialog.content.controls[1] = ft.Text(value=tr("Error: {exception}", exception=ex), size=16, color=ft.Colors.RED_600)
-            load_dialog.actions[0].visible = True
-            load_dialog.modal = False
-            page.update()
+        await run_with_progress(page, tr("Importing codes..."), read_zip)
+        load_qrs()
 
     async def import_external_qr_image():
-        """Lets the user pick an image file from outside the app (any of
-        ACCEPTED_FILETYPES), copies it into QR_DIR renamed to a fresh id,
-        decodes it and adds a single new ListTile (no full reload)."""
+        """Copies an image picked outside the app into the library, if it holds a QR."""
         files = await ft.FilePicker().pick_files(
             allowed_extensions=[ext.lstrip(".") for ext in ACCEPTED_FILETYPES]
         )
@@ -3405,48 +2890,23 @@ def main(page: ft.Page, show_settings=False):
             return
 
         src_path = files[0].path
-        ext = os.path.splitext(src_path)[1].lower()
+        name, ext = os.path.splitext(os.path.basename(src_path))
+        ext = ext.lower()
         if ext not in ACCEPTED_FILETYPES:
-            page.show_dialog(ft.AlertDialog(content=ft.Text(tr("Unsupported file type.")), title=ft.Text(tr("Error")), actions=[ft.TextButton(tr("OK"), on_click=lambda e: page.pop_dialog())]))
+            show_message(page, tr("Error"), tr("Unsupported file type."))
             return
 
         try:
-            tag_data = str(os.path.splitext(os.path.basename(src_path))[0])
-            counter = 1
-            while os.path.exists(os.path.join(QR_DIR, f"{tag_data}{ext}")) or os.path.exists(os.path.join(PINNED_DIR, f"{tag_data}{ext}")):
-                tag_data = str(os.path.splitext(os.path.basename(src_path))[0])+f"_{counter}"
-                counter += 1
-            new_qr = QRCodes(page, "", all_view, regular_view, pinned_view, details_main_page_view,tip_text,tag_data,load_qrs_func=load_qrs)
-            dest_path = os.path.join(QR_DIR, f"{tag_data}{ext}")
-            shutil.copy(src_path, dest_path)
-
-            image = cv2.imread(dest_path)
-            data = try_decode_with_preprocessing(image)
-            if not data:
-                os.remove(dest_path)
-                page.update()
+            if not try_decode_with_preprocessing(read_image(src_path)):
+                show_message(page, tr("Error"), tr("No QR code was found in this image."))
                 return
-
-            new_qr.fill_color, new_qr.back_color = get_qr_colors(dest_path)
-            new_qr.qr_id = tag_data
-            new_qr.url = data
-            new_qr.date = new_qr.get_qr_date(tag_data)
-            new_qr.display_qr(False)
-            if tip_text.visible:
-                tip_text.visible = False
-                page.update()
-
-            page.show_dialog(ft.SnackBar(content=ft.Text(tr("QR code imported successfully.")), show_close_icon=True))
-
+            shutil.copy(src_path, os.path.join(QR_DIR, f"{free_qr_id(name)}{ext}"))
         except Exception as ex:
-            page.show_dialog(ft.AlertDialog(
-                title=ft.Text(tr("Error")),
-                content=ft.Row([
-                    ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, padding=10,style=ft.ButtonStyle(shape=ft.CircleBorder(), bgcolor=ft.Colors.RED_200, icon_color=ft.Colors.RED_600)),
-                    ft.Text(tr("Error: {exception}", exception=ex))
-                ]),
-                actions=[ft.TextButton(tr("OK"), on_click=lambda e: page.pop_dialog())]
-            ))
+            show_message(page, tr("Error"), tr("Error: {exception}", exception=ex))
+            return
+
+        load_qrs()
+        page.show_dialog(ft.SnackBar(content=ft.Text(tr("QR code imported successfully.")), show_close_icon=True))
 
     # -------------------------------------------------------------
     # Overview view (All / Pinned / Unpinned) + ordering
@@ -3547,18 +3007,10 @@ def main(page: ft.Page, show_settings=False):
                 regular_view.controls.append(ft.Text(value=date_str, size=16, color=ft.Colors.GREY_400))
                 last_date_regular = date_str
 
-            image = cv2.imread(path)
-            data = try_decode_with_preprocessing(image)
-            if not data:
-                continue
-
-            tag_data = str(os.path.splitext(os.path.basename(path))[0])
-            qr = QRCodes(page, data, all_view, regular_view, pinned_view,details_main_page_view,tip_text,tag_data,load_qrs_func=load_qrs)
-            qr.fill_color, qr.back_color = get_qr_colors(path)
-            qr.qr_id = qr_id
-            qr.date = qr.get_qr_date(qr_id)
-            qr.url = data
-            qr.display_qr(is_pinned, prepend=False)
+            content, fill_color, back_color = read_qr(path, os.path.getmtime(path))
+            qr = QRCodes(page, content, all_view, regular_view, pinned_view, details_main_page_view, qr_id, load_qrs_func=load_qrs)
+            qr.fill_color, qr.back_color = fill_color, back_color
+            qr.display_qr(is_pinned)
 
         tip_text.visible = not bool(all_view.controls)
         page.update()
@@ -3645,8 +3097,6 @@ def main(page: ft.Page, show_settings=False):
     # -------------------------------------------------------------
 
     def display_preview_qr(url, qr_color_primary, qr_color_secondary, error_correct):
-        preview_qr_area.controls.clear()
-
         if logo_image_path["path"]:
             error_correct = qrcode.constants.ERROR_CORRECT_H
 
@@ -3658,12 +3108,7 @@ def main(page: ft.Page, show_settings=False):
             return q, img
 
         def is_readable(img):
-            arr = np.array(img.convert("RGB"), dtype=np.uint8)
-            arr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
-            if arr.ndim != 3 or arr.shape[2] != 3:
-                return False
-            data, _, _ = cv2.QRCodeDetector().detectAndDecode(arr)
-            return bool(data)
+            return bool(detect_qr(cv2.cvtColor(np.array(img.convert("RGB")), cv2.COLOR_RGB2BGR)))
 
         fill_color, back_color = qr_color_primary, qr_color_secondary
         qr_obj, pil_img = build_qr(fill_color, back_color)
@@ -3685,7 +3130,7 @@ def main(page: ft.Page, show_settings=False):
         pil_img.save(buffer, format="PNG")
         base64_puro = base64.b64encode(buffer.getvalue()).decode("utf-8")
         uri_base64 = f"data:image/png;base64,{base64_puro}"
-        preview_qr_area.controls.append(ft.Image(src=uri_base64, width=200, height=200, border_radius=10))
+        preview_qr_area.controls = [ft.Image(src=uri_base64, width=200, height=200, border_radius=10)]
         page.update()
 
     def input_checker():
@@ -3731,34 +3176,28 @@ def main(page: ft.Page, show_settings=False):
         return None
 
     def create_qr_action():
-        create_info = qr_content["content"]
-        new_qr = QRCodes(page, create_info, all_view, regular_view, pinned_view,details_main_page_view,tip_text,tag_input.value,load_qrs_func=load_qrs)
-        new_qr.fill_color, new_qr.back_color = qr_color_scheme_primary.color, qr_color_scheme_secondary.color
-        if last_qr_image["img"] is None:
-            print("image can't be Nonetype!")
-        else:
-            new_qr.create_qr(last_qr_image["img"])
+        qr_id = free_qr_id(tag_input.value.strip() or time.strftime("%Y%m%d%H%M%S"))
+        try:
+            last_qr_image["img"].save(os.path.join(QR_DIR, f"{qr_id}.png"))
+        except OSError as ex:
+            show_message(page, tr("Error"), tr("Error: {exception}", exception=ex))
+            return
+        load_qrs()
+        page.show_dialog(ft.SnackBar(content=ft.Text(tr("¡QR code generated!")), show_close_icon=True))
         clean_create_bs_up(full_reset=True)
-        if tip_text.visible == True:
-            tip_text.visible = False
-        page.update()
 
     def qr_create_triggered():
         if not input_checker():
-            page.show_dialog(ft.AlertDialog(
-                title=ft.Text(tr("Missing required fields")),
-                content=ft.Text(tr("Please fill in all required fields for the selected QR type.")),
-                actions=[ft.TextButton(tr("OK"), on_click=lambda e: page.pop_dialog())],
-                actions_alignment="end",
-            ))
+            show_message(page, tr("Missing required fields"), tr("Please fill in all required fields for the selected QR type."))
             return
 
-        if any(c in tag_input.value for c in '\\/:*"<>|'+"'"):
-            page.show_dialog(ft.AlertDialog(
-                title=ft.Text(tr("Error")),
-                content=ft.Text(tr("The name contains invalid characters.") + " (\\ / : * \\ < > | ' \")"),
-                actions=[ft.TextButton(tr("OK"), on_click=lambda e: page.pop_dialog())],
-            ))
+        if not valid_name(page, tag_input.value):
+            return
+
+        # The preview runs a moment behind the typing, so build the final code from the fields now.
+        error = update_preview()
+        if error:
+            show_message(page, tr("Error"), error)
             return
 
         contrast_result = check_qr_contrast(qr_color_scheme_primary.color, qr_color_scheme_secondary.color)
@@ -3801,27 +3240,20 @@ def main(page: ft.Page, show_settings=False):
         if create_layout and create_layout.open == True:
             create_layout.open = False
         if full_reset and create_layout:
-            qr_content["content"] = "https://"
             for item in [
                 wifi_name, tag_input, wifi_password, qr_url_input_field, email_address, 
                 email_subject, email_body, phone_prefix, phone_number, sms_prefix, 
                 sms_number, sms_message, location_lat, location_lng, event_title, 
-                event_location, start_time_picker, end_time_picker, *contact_fields
+                event_location, *contact_fields
                 ]:
                 item.value = ""
+            date_picker.start_value = date_picker.end_value = None
         page.update()
 
-    def on_mode_change(appearance_id):
-        appearance_changer(appearance_id)
-
     async def pick_logo():
-        if logo_picker_ref["instance"] is None:
-            logo_picker_ref["instance"] = LogoPicker(page)
-            page.update()
-            await asyncio.sleep(0.2)
-        path = await logo_picker_ref["instance"].pick(["png", "jpg", "jpeg"])
-        if path:
-            logo_image_path["path"] = path
+        files = await ft.FilePicker().pick_files(allowed_extensions=["png", "jpg", "jpeg"])
+        if files:
+            logo_image_path["path"] = files[0].path
             prop_changed()
 
     def remove_logo():
@@ -3901,81 +3333,79 @@ def main(page: ft.Page, show_settings=False):
 
     async def _debounced_update():
         await asyncio.sleep(0.1)
+        update_preview()
 
-        color_raw_1 = qr_color_scheme_primary.color
-        color_rgb_1 = ("#" + color_raw_1[3:]) if (color_raw_1 and color_raw_1.startswith("#") and len(color_raw_1) == 9) else color_raw_1
-
-        color_raw_2 = qr_color_scheme_secondary.color
-        color_rgb_2 = ("#" + color_raw_2[3:]) if (color_raw_2 and color_raw_2.startswith("#") and len(color_raw_2) == 9) else color_raw_2
-
+    def update_preview():
+        """Rebuilds the code from the form. Returns why it can't be built, or None."""
         error_correction = ERROR_CORRECTION_MAP.get(error_correction_dropdown.value, qrcode.constants.ERROR_CORRECT_M)
+        try:
+            display_preview_qr(build_content(), normalize_hex(qr_color_scheme_primary.color), normalize_hex(qr_color_scheme_secondary.color), error_correction)
+            return None
+        except DataOverflowError:
+            error = tr("This content is too long for a QR code.")
+        except OSError as ex:  # the logo file is gone or isn't an image
+            error = tr("Error: {exception}", exception=ex)
+        last_qr_image["img"] = None
+        preview_qr_area.controls = [ft.Text(value=error, width=200, color=ft.Colors.RED_600)]
+        page.update()
+        return error
 
+    def build_content():
+        """Returns the text to encode for the selected QR type."""
         if qr_type_dropdown.value == "WIFI":
-            if wifi_protocol_dropdown.value != "No password":
-                qr_content["content"] = f"WIFI:S:{wifi_name.value};T:{wifi_protocol_dropdown.value};P:{wifi_password.value};;"
-            else:
-                qr_content["content"] = f"WIFI:S:{wifi_name.value};T:nopass;;"
-            display_preview_qr(qr_content["content"], color_rgb_1, color_rgb_2, error_correction)
-        elif qr_type_dropdown.value == "Email":
-            if email_adv_checkbox.value:
-                params = []
-                if email_subject.value:
-                    params.append(f"subject={urllib.parse.quote(email_subject.value)}")
-                if email_body.value:
-                    params.append(f"body={urllib.parse.quote(email_body.value)}")
-                query = "&".join(params)
-                qr_content["content"] = f"mailto:{email_address.value}" + (f"?{query}" if query else "")
-            else:
-                qr_content["content"] = f"mailto:{email_address.value}"
-            display_preview_qr(qr_content["content"], color_rgb_1, color_rgb_2, error_correction)
+            ssid = wifi_escape(wifi_name.value)
+            if wifi_protocol_dropdown.value == "No password":
+                return f"WIFI:S:{ssid};T:nopass;;"
+            return f"WIFI:S:{ssid};T:{wifi_protocol_dropdown.value};P:{wifi_escape(wifi_password.value)};;"
 
-        elif qr_type_dropdown.value == "Phone":
-            qr_content["content"] = f"tel:+{phone_prefix.value}{phone_number.value}"
-            display_preview_qr(qr_content["content"], color_rgb_1, color_rgb_2, error_correction)
+        if qr_type_dropdown.value == "Email":
+            params = []
+            if email_adv_checkbox.value and email_subject.value:
+                params.append(f"subject={urllib.parse.quote(email_subject.value)}")
+            if email_adv_checkbox.value and email_body.value:
+                params.append(f"body={urllib.parse.quote(email_body.value)}")
+            return f"mailto:{email_address.value}" + (f"?{'&'.join(params)}" if params else "")
 
-        elif qr_type_dropdown.value == "SMS":
-            qr_content["content"] = f"SMSTO:{sms_prefix.value}{sms_number.value}:{sms_message.value}"
-            display_preview_qr(qr_content["content"], color_rgb_1, color_rgb_2, error_correction)
+        if qr_type_dropdown.value == "Phone":
+            return f"tel:+{phone_prefix.value}{phone_number.value}"
 
-        elif qr_type_dropdown.value == "Location":
-            qr_content["content"] = f"geo:{location_lat.value},{location_lng.value}"
-            display_preview_qr(qr_content["content"], color_rgb_1, color_rgb_2, error_correction)
+        if qr_type_dropdown.value == "SMS":
+            return f"SMSTO:+{sms_prefix.value}{sms_number.value}:{sms_message.value}"
 
-        elif qr_type_dropdown.value == "Contact":
-            phone = ""
-            if contact_phone_number.value.strip():
-                prefix = contact_phone_prefix.value.strip()
-                phone = f"+{prefix}{contact_phone_number.value.strip()}" if prefix else contact_phone_number.value.strip()
-            qr_content["content"] = build_vcard(
+        if qr_type_dropdown.value == "Location":
+            # Many phone keyboards only offer a decimal comma, but geo: separates the two values with it.
+            lat, lng = (field.value.strip().replace(",", ".") for field in (location_lat, location_lng))
+            return f"geo:{lat},{lng}"
+
+        if qr_type_dropdown.value == "Contact":
+            phone = contact_phone_number.value.strip()
+            prefix = contact_phone_prefix.value.strip()
+            if phone and prefix:
+                phone = f"+{prefix}{phone}"
+            return build_vcard(
                 contact_first_name.value, contact_last_name.value,
                 contact_org.value, contact_job_title.value, phone,
                 contact_email.value, contact_website.value,
                 contact_street.value, contact_city.value,
                 contact_postal.value, contact_country.value,
             )
-            display_preview_qr(qr_content["content"], color_rgb_1, color_rgb_2, error_correction)
 
-        elif qr_type_dropdown.value == "Event":
+        if qr_type_dropdown.value == "Event":
+            dates = ""
             if date_picker.start_value and date_picker.end_value and start_time_picker.value and end_time_picker.value:
                 start_date = normalize_picker_date(date_picker.start_value)
                 end_date = normalize_picker_date(date_picker.end_value)
-                dtstart_str = f"{start_date.strftime('%Y%m%d')}T{start_time_picker.value.strftime('%H%M%S')}"
-                dtend_str = f"{end_date.strftime('%Y%m%d')}T{end_time_picker.value.strftime('%H%M%S')}"
-                qr_content["content"] = (
-                    f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
-                    f"SUMMARY:{event_title.value}\r\nLOCATION:{event_location.value}\r\n"
-                    f"DTSTART:{dtstart_str}\r\nDTEND:{dtend_str}\r\nEND:VEVENT\r\nEND:VCALENDAR"
+                dates = (
+                    f"DTSTART:{start_date.strftime('%Y%m%d')}T{start_time_picker.value.strftime('%H%M%S')}\r\n"
+                    f"DTEND:{end_date.strftime('%Y%m%d')}T{end_time_picker.value.strftime('%H%M%S')}\r\n"
                 )
-            else:
-                qr_content["content"] = (
-                    f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
-                    f"SUMMARY:{event_title.value}\r\nLOCATION:{event_location.value}\r\nEND:VEVENT\r\nEND:VCALENDAR"
-                )
-            display_preview_qr(qr_content["content"], color_rgb_1, color_rgb_2, error_correction)
+            return (
+                f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
+                f"SUMMARY:{vcard_escape(event_title.value)}\r\nLOCATION:{vcard_escape(event_location.value)}\r\n"
+                f"{dates}END:VEVENT\r\nEND:VCALENDAR"
+            )
 
-        else:
-            qr_content["content"] = qr_url_input_field.value
-            display_preview_qr(qr_content["content"], color_rgb_1, color_rgb_2, error_correction)
+        return qr_url_input_field.value
 
     # -------------------------------------------------------------
     # UI controls
@@ -3992,9 +3422,9 @@ def main(page: ft.Page, show_settings=False):
     )
 
     appearance_setting = ft.Row(spacing=3, controls=[
-        ft.Button(elevation=0, icon=ft.Icons.MONITOR, content=ft.Text(tr("System"), font_family="MaterialRoundedLight", size=14), height=40, color=ft.Colors.INVERSE_SURFACE, bgcolor=ft.Colors.SECONDARY_CONTAINER, style=ft.ButtonStyle(shape=ft.StadiumBorder()), on_click=lambda e: on_mode_change(1)),
-        ft.Button(elevation=0, icon=ft.Icons.WB_SUNNY_ROUNDED, content=ft.Text(tr("Light"), font_family="MaterialRoundedLight", size=14), height=40, color=ft.Colors.INVERSE_SURFACE, bgcolor=ft.Colors.SURFACE_CONTAINER, style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=10)), on_click=lambda e: on_mode_change(2)),
-        ft.Button(elevation=0, icon=ft.Icons.DARK_MODE_ROUNDED, content=ft.Text(tr("Dark"), font_family="MaterialRoundedLight", size=14), height=40, color=ft.Colors.INVERSE_SURFACE, bgcolor=ft.Colors.SURFACE_CONTAINER, style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=ft.BorderRadius.only(top_left=25, top_right=50, bottom_left=25, bottom_right=50))), on_click=lambda e: on_mode_change(3)),
+        ft.Button(elevation=0, icon=ft.Icons.MONITOR, content=ft.Text(tr("System"), font_family="MaterialRoundedLight", size=14), height=40, color=ft.Colors.INVERSE_SURFACE, bgcolor=ft.Colors.SECONDARY_CONTAINER, style=ft.ButtonStyle(shape=ft.StadiumBorder()), on_click=lambda e: appearance_changer("System")),
+        ft.Button(elevation=0, icon=ft.Icons.WB_SUNNY_ROUNDED, content=ft.Text(tr("Light"), font_family="MaterialRoundedLight", size=14), height=40, color=ft.Colors.INVERSE_SURFACE, bgcolor=ft.Colors.SURFACE_CONTAINER, style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=10)), on_click=lambda e: appearance_changer("Light")),
+        ft.Button(elevation=0, icon=ft.Icons.DARK_MODE_ROUNDED, content=ft.Text(tr("Dark"), font_family="MaterialRoundedLight", size=14), height=40, color=ft.Colors.INVERSE_SURFACE, bgcolor=ft.Colors.SURFACE_CONTAINER, style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=ft.BorderRadius.only(top_left=25, top_right=50, bottom_left=25, bottom_right=50))), on_click=lambda e: appearance_changer("Dark")),
     ])
 
     preview_qr_area = ft.Row(controls=[], alignment=ft.MainAxisAlignment.CENTER, expand=False, tight=True)
@@ -4351,48 +3781,6 @@ def main(page: ft.Page, show_settings=False):
         ]),
     )
 
-    loading_screen = ft.Container(
-        expand=True,
-        alignment=ft.Alignment.CENTER,
-        content=ft.Column(
-            expand=True,
-            alignment=ft.MainAxisAlignment.CENTER,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.Container(
-                    padding=5,
-                    border_radius=20,
-                    margin=ft.Margin.only(bottom=20),
-                    bgcolor=ft.Colors.SECONDARY_CONTAINER,
-                    content=ft.Icon(
-                        icon=ft.Icons.QR_CODE_2_ROUNDED, 
-                        color=ft.Colors.PRIMARY, 
-                        size=100
-                    ),
-                ),
-                ft.Text(
-                    value="QuickeR", 
-                    size=40, 
-                    font_family="MaterialRoundedBold", 
-                    color=ft.Colors.INVERSE_SURFACE, 
-                    style=ft.TextStyle(weight=ft.FontWeight.BOLD),
-                    margin=ft.Margin.only(bottom=30)
-                ),
-                ft.ProgressRing(
-                    color=ft.Colors.PRIMARY,
-                    stroke_width=5,
-                    width=50,
-                    height=50,
-                    #style=ft.ProgressRingStyle(stroke_cap=ft.StrokeCap.ROUND),
-                ),
-                ft.Text(
-                    value=tr("Loading content..."), 
-                    color=ft.Colors.GREY_400
-                ),
-            ]
-        )
-    )
-
     # ResponsiveRows so the same entries can sit one per row (list) or wrap into a grid.
     all_view = ft.ResponsiveRow(expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, run_spacing=10, controls=[])
     regular_view = ft.ResponsiveRow(expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, run_spacing=10, controls=[])
@@ -4410,26 +3798,13 @@ def main(page: ft.Page, show_settings=False):
     ])
 
     order_toggle_button = ft.IconButton(
-        icon=ft.Icons.ARROW_DOWNWARD_ROUNDED,
+        icon=ft.Icons.ARROW_DOWNWARD_ROUNDED if SORT_STATE["newest_first"] else ft.Icons.ARROW_UPWARD_ROUNDED,
         style=ft.ButtonStyle(shape=ft.CircleBorder(), padding=10, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, icon_color=ft.Colors.INVERSE_SURFACE, icon_size=20),
         on_click=lambda e: on_reorder()
     )
 
     details_main_page_view = ft.Container(
-        content=ft.Column(
-            expand=True,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER, 
-            scroll=ft.ScrollMode.AUTO, 
-            alignment=ft.MainAxisAlignment.CENTER,
-            controls=[
-                ft.Text(
-                    value=tr("No QR codes yet! Tap the '+' button to create your first one."),
-                    font_family="MaterialRoundedBold",
-                    size=16,
-                    color=ft.Colors.GREY_500
-                )
-            ]
-        ),
+        content=details_placeholder(),
         visible=False, 
         expand=True,
         margin=5,
@@ -4483,9 +3858,8 @@ def main(page: ft.Page, show_settings=False):
     # Settings view
     # -------------------------------------------------------------
 
-    _initial_settings = json_reader() or {}
     update_check_switch = ft.Switch(
-        value=_initial_settings.get("Check_updates", True) not in (False, "False", "false"),
+        value=read_settings()["Check_updates"] not in (False, "False", "false"),
         on_change=lambda e: update_check_changed(e.control.value),
     )
 
@@ -4621,7 +3995,6 @@ def main(page: ft.Page, show_settings=False):
                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH, collapsed_bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
                         margin=ft.Margin.only(bottom=5),
                         width=600,
-                        on_change=lambda e: autocollapse_expansion_tiles(e),
                         align=ft.Alignment.CENTER, 
                         tile_padding=ft.Padding.only(left=20, right=20, top=10, bottom=10),
                         shape=ft.RoundedRectangleBorder(side=ft.BorderSide(style=ft.BorderStyle.NONE), radius=ft.BorderRadius.only(top_left=30, top_right=30, bottom_left=30, bottom_right=30)),
@@ -4686,7 +4059,6 @@ def main(page: ft.Page, show_settings=False):
                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH, collapsed_bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
                         margin=ft.Margin.only(bottom=5),
                         width=600,
-                        on_change=lambda e: autocollapse_expansion_tiles(e),
                         align=ft.Alignment.CENTER,
                         controls_padding=ft.Padding.only(left=20, right=20, top=10, bottom=20), 
                         tile_padding=ft.Padding.only(left=20, right=20, top=10, bottom=10),
@@ -4717,7 +4089,6 @@ def main(page: ft.Page, show_settings=False):
                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH, collapsed_bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
                         margin=ft.Margin.only(bottom=5,top=-12),
                         width=600,
-                        on_change=lambda e: autocollapse_expansion_tiles(e),
                         align=ft.Alignment.CENTER,
                         controls_padding=ft.Padding.only(left=20, right=20, top=10, bottom=20), 
                         tile_padding=ft.Padding.only(left=20, right=20, top=10, bottom=10),
@@ -4748,7 +4119,6 @@ def main(page: ft.Page, show_settings=False):
                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH, collapsed_bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
                         margin=ft.Margin.only(bottom=5,top=-12),
                         width=600,
-                        on_change=lambda e: autocollapse_expansion_tiles(e),
                         align=ft.Alignment.CENTER,
                         controls_padding=ft.Padding.only(left=20, right=20, top=10, bottom=20), 
                         tile_padding=ft.Padding.only(left=20, right=20, top=10, bottom=10),
@@ -4780,7 +4150,6 @@ def main(page: ft.Page, show_settings=False):
                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH, collapsed_bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
                         margin=ft.Margin.only(bottom=5),
                         width=600,
-                        on_change=lambda e: autocollapse_expansion_tiles(e),
                         align=ft.Alignment.CENTER, 
                         tile_padding=ft.Padding.only(left=20, right=20, top=10, bottom=10),
                         shape=ft.RoundedRectangleBorder(side=ft.BorderSide(style=ft.BorderStyle.NONE), radius=ft.BorderRadius.only(top_left=30, top_right=30, bottom_left=8, bottom_right=8)),
@@ -4879,7 +4248,6 @@ def main(page: ft.Page, show_settings=False):
                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH, collapsed_bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
                         margin=ft.Margin.only(bottom=5, top=-12),
                         width=600,
-                        on_change=lambda e: autocollapse_expansion_tiles(e),
                         align=ft.Alignment.CENTER,
                         tile_padding=ft.Padding.only(left=20, right=20, top=10, bottom=10),
                         shape=ft.RoundedRectangleBorder(side=ft.BorderSide(style=ft.BorderStyle.NONE), radius=8),
@@ -5075,7 +4443,6 @@ def main(page: ft.Page, show_settings=False):
                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH, collapsed_bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
                         margin=ft.Margin.only(bottom=5,top=-12),
                         width=600,
-                        on_change=lambda e: autocollapse_expansion_tiles(e), 
                         align=ft.Alignment.CENTER,
                         controls_padding=ft.Padding.only(left=20, right=20, top=10, bottom=20), 
                         tile_padding=ft.Padding.only(left=20, right=20, top=10, bottom=10),
@@ -5177,9 +4544,12 @@ def main(page: ft.Page, show_settings=False):
         asyncio.ensure_future(check_for_updates())
 
     load_qrs()
-    theme_init_loader()
+    apply_theme(read_settings()["Theme_color"])
     appearance_loader()
-    display_preview_qr(qr_content["content"], "black", "white", ERROR_CORRECTION_MAP["M (15%)"])
+    display_preview_qr("https://", "black", "white", ERROR_CORRECTION_MAP["M (15%)"])
+
+    if LAYOUT_STATE["grid"]:  # kept when a language change rebuilds the UI
+        select_group_button(layout_buttongroup.controls[1])
 
     if show_settings:
         settings_view.offset = ft.Offset(0, 0)
