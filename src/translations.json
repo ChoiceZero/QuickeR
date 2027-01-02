@@ -1898,6 +1898,14 @@
       "pt": "O aplicativo não precisa de permissões.",
       "it": "L'app non richiede permessi."
     },
+    "The event can't end before it starts.": {
+      "es": "El evento no puede terminar antes de empezar.",
+      "eu": "Ekitaldia ezin da hasi baino lehen amaitu.",
+      "fr": "L'événement ne peut pas se terminer avant de commencer.",
+      "de": "Der Termin kann nicht enden, bevor er beginnt.",
+      "pt": "O evento não pode terminar antes de começar.",
+      "it": "L'evento non può terminare prima di iniziare."
+    },
     "The name contains invalid characters.": {
       "es": "El nombre contiene caracteres no válidos.",
       "eu": "Izenak baliogabeko karaktereak ditu.",

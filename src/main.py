@@ -3170,6 +3170,35 @@ def main(page: ft.Page, show_settings=False):
                 return False
         return True
 
+    def coordinates():
+        # Many phone keyboards only offer a decimal comma, but geo: separates the two values with it.
+        return [field.value.strip().replace(",", ".") for field in (location_lat, location_lng)]
+
+    def event_range():
+        """Returns the (start, end) of the event, or None while something isn't picked."""
+        if not (date_picker.start_value and date_picker.end_value and start_time_picker.value and end_time_picker.value):
+            return None
+        return (
+            datetime.datetime.combine(normalize_picker_date(date_picker.start_value), start_time_picker.value),
+            datetime.datetime.combine(normalize_picker_date(date_picker.end_value), end_time_picker.value),
+        )
+
+    def invalid_field_message():
+        """Returns what is wrong with the filled-in fields, or None."""
+        if qr_type_dropdown.value == "Location":
+            try:
+                lat, lng = map(float, coordinates())
+                valid = abs(lat) <= 90 and abs(lng) <= 180
+            except ValueError:
+                valid = False
+            if not valid:
+                return tr("Please enter the coordinates in decimal format (e.g., 43.03500, -2.77988).")
+        elif qr_type_dropdown.value == "Event":
+            start, end = event_range()
+            if end < start:
+                return tr("The event can't end before it starts.")
+        return None
+
     def check_qr_contrast(fill, back):
         try:
             f_hex = normalize_hex(fill)
@@ -3197,6 +3226,11 @@ def main(page: ft.Page, show_settings=False):
     def qr_create_triggered():
         if not input_checker():
             show_message(page, tr("Missing required fields"), tr("Please fill in all required fields for the selected QR type."))
+            return
+
+        problem = invalid_field_message()
+        if problem:
+            show_message(page, tr("Error"), problem)
             return
 
         if not valid_name(page, tag_input.value):
@@ -3256,6 +3290,8 @@ def main(page: ft.Page, show_settings=False):
                 ]:
                 item.value = ""
             date_picker.start_value = date_picker.end_value = None
+            start_time_picker.value = end_time_picker.value = None
+            prop_changed()  # or the next code opens with this one in the preview
         page.update()
 
     async def pick_logo():
@@ -3381,9 +3417,7 @@ def main(page: ft.Page, show_settings=False):
             return f"SMSTO:+{sms_prefix.value}{sms_number.value}:{sms_message.value}"
 
         if qr_type_dropdown.value == "Location":
-            # Many phone keyboards only offer a decimal comma, but geo: separates the two values with it.
-            lat, lng = (field.value.strip().replace(",", ".") for field in (location_lat, location_lng))
-            return f"geo:{lat},{lng}"
+            return f"geo:{','.join(coordinates())}"
 
         if qr_type_dropdown.value == "Contact":
             phone = contact_phone_number.value.strip()
@@ -3400,13 +3434,9 @@ def main(page: ft.Page, show_settings=False):
 
         if qr_type_dropdown.value == "Event":
             dates = ""
-            if date_picker.start_value and date_picker.end_value and start_time_picker.value and end_time_picker.value:
-                start_date = normalize_picker_date(date_picker.start_value)
-                end_date = normalize_picker_date(date_picker.end_value)
-                dates = (
-                    f"DTSTART:{start_date.strftime('%Y%m%d')}T{start_time_picker.value.strftime('%H%M%S')}\r\n"
-                    f"DTEND:{end_date.strftime('%Y%m%d')}T{end_time_picker.value.strftime('%H%M%S')}\r\n"
-                )
+            if picked := event_range():
+                start, end = picked
+                dates = f"DTSTART:{start:%Y%m%dT%H%M%S}\r\nDTEND:{end:%Y%m%dT%H%M%S}\r\n"
             return (
                 f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
                 f"SUMMARY:{vcard_escape(event_title.value)}\r\nLOCATION:{vcard_escape(event_location.value)}\r\n"
@@ -3557,8 +3587,9 @@ def main(page: ft.Page, show_settings=False):
     event_title = ft.TextField(expand=True, border_width=0, hint_text=tr("Event title"), on_change=lambda e: prop_changed())
     event_location = ft.TextField(expand=True, border_width=0, hint_text=tr("Location name"), on_change=lambda e: prop_changed())
     date_picker = ft.DateRangePicker(open=False, on_change=lambda e: prop_changed())
-    start_time_picker = ft.TimePicker(open=False, on_change=lambda e: prop_changed())
-    end_time_picker = ft.TimePicker(open=False, on_change=lambda e: prop_changed())
+    # Flet fills in the current time unless told not to, which would pass as a picked time.
+    start_time_picker = ft.TimePicker(value=None, open=False, on_change=lambda e: prop_changed())
+    end_time_picker = ft.TimePicker(value=None, open=False, on_change=lambda e: prop_changed())
     page.overlay.append(date_picker)
     page.overlay.append(start_time_picker)
     page.overlay.append(end_time_picker)
