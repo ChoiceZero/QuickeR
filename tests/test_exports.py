@@ -95,6 +95,22 @@ def test_stl_export_inverted_raises_the_light_modules(tmp_path, monkeypatch):
     assert open(out).read().count("facet normal") == 2 * (6 + 5 * light_modules)
 
 
+def test_stl_model_seen_from_above_is_not_mirrored(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "QR_DIR", str(tmp_path))
+    monkeypatch.setattr(app, "PINNED_DIR", str(tmp_path / "pinned"))
+    # An "L": a full left column and one more pixel at the bottom right.
+    img = PIL.Image.new("L", (2, 3), 255)
+    for xy in ((0, 0), (0, 1), (0, 2), (1, 2)):
+        img.putpixel(xy, 0)
+    img.save(tmp_path / "L.png")
+
+    out = app.StlBuilder("L", base_height=1, pillar_height=1, pixel_size=1).generate_stl(str(tmp_path / "L.stl"))
+
+    corners = [tuple(map(float, v)) for v in re.findall(r"vertex (\S+) (\S+) (\S+)", open(out).read())]
+    # X points right and Y points up, so the foot of the "L" is next to Y = 0.
+    assert {y for x, y, z in corners if z == 2 and x == 2} == {0, 1}
+
+
 def test_missing_qr_cannot_be_exported(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "QR_DIR", str(tmp_path))
     monkeypatch.setattr(app, "PINNED_DIR", str(tmp_path))

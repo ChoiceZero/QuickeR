@@ -976,7 +976,8 @@ class StlBuilder:
                     if not bw[top, left]:
                         continue
                     x0, x1 = left * s, right * s
-                    y0, y1 = top * s, bottom * s
+                    # Image rows count down and the model's Y axis points up.
+                    y0, y1 = (h - bottom) * s, (h - top) * s
 
                     self._write_quad(f, (x0, y0, top_h), (x1, y0, top_h), (x1, y1, top_h), (x0, y1, top_h))
                     self._write_quad(f, (x0, y0, base_h), (x1, y0, base_h), (x1, y0, top_h), (x0, y0, top_h))
