@@ -264,6 +264,32 @@ async def test_codes_follow_their_format(start_app, data_dir, qr_type, fields, c
         assert (wifi["ssid"], wifi["password"]) == tuple(fields.values())
 
 
+@pytest.mark.parametrize("name", [".", "..", ".hidden"])
+async def test_names_that_hide_the_file_are_rejected(start_app, data_dir, name):
+    driver = await start_app()
+    await open_creator(driver)
+    await driver.type_text(driver.find(is_field("Enter URL or text")), "hello")
+    await save_as(driver, name)
+
+    assert "invalid characters" in driver.text_of(open_dialog(driver).content)
+    assert os.listdir(data_dir / "qr_codes") == []
+
+
+async def test_export_rejects_names_that_are_paths(start_app, data_dir, tmp_path, monkeypatch):
+    save_qr_png(data_dir / "qr_codes", "Menu", "https://example.com/menu")
+    pictures = tmp_path / "pictures"
+    pictures.mkdir()
+    monkeypatch.setattr(app, "get_pictures_folder", lambda: str(pictures))
+    driver = await start_app()
+    await driver.click(library_tile(driver, "Menu"))
+    await driver.click(driver.find(is_button("Export options")))
+    await driver.type_text(driver.find(is_field("Filename")), "../Menu")
+    await driver.click(driver.find(is_button("Gallery")))
+
+    assert "invalid characters" in driver.text_of(driver.page._dialogs.controls[-1].content)
+    assert not (tmp_path / "Menu.png").exists()
+
+
 async def test_save_uses_what_was_just_typed(start_app, data_dir):
     driver = await start_app()
     await open_creator(driver)

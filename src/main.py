@@ -1012,8 +1012,11 @@ def show_message(page, title, text):
 
 def valid_name(page, name):
     """Checks a QR name and tells the user when it can't be used as a file name."""
-    if any(c in name for c in INVALID_NAME_CHARS):
-        show_message(page, tr("Error"), tr("The name contains invalid characters.") + f" ({' '.join(INVALID_NAME_CHARS)})")
+    # A leading dot hides the file, and the library can't list a code named just ".".
+    hidden = name.strip().startswith(".")
+    if hidden or any(c in name for c in INVALID_NAME_CHARS):
+        invalid = "." if hidden else INVALID_NAME_CHARS
+        show_message(page, tr("Error"), tr("The name contains invalid characters.") + f" ({' '.join(invalid)})")
         return False
     return True
 
@@ -1281,9 +1284,12 @@ class QRCodes:
         self.page.show_dialog(download_dialog)
 
     def _export_filename(self):
-        """The name typed in the export dialog, or None after asking for one."""
+        """The name typed in the export dialog, or None after asking for a usable one."""
         if not self.filetext.value:
             show_message(self.page, tr("Filename required"), tr("Please enter a filename first"))
+            return None
+        # The code's own name already is a file name, so only a typed one needs the check.
+        if self.filetext.value != self.tag_name and not valid_name(self.page, self.filetext.value):
             return None
         return self.filetext.value
 
