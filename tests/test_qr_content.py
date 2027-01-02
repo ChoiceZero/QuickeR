@@ -1,4 +1,6 @@
 """QR contents written by other generators are recognised and shown field by field."""
+import datetime
+
 import flet as ft
 import pytest
 import qrcode
@@ -83,6 +85,20 @@ def test_event_with_parameters_and_folded_lines():
     assert event["location"] == "Room 4, floor 2"
     assert app.format_ics_datetime(event["start"]) == "Day: 2026-12-01 Time: 09:30"
     assert app.format_ics_datetime(event["end"]) == "2026-12-02"
+
+
+def test_event_with_a_time_zone_block_keeps_its_own_date():
+    ics = (
+        "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Madrid\r\nBEGIN:STANDARD\r\nDTSTART:19701025T030000\r\n"
+        "END:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nSUMMARY:Team\r\n"
+        "DTSTART;TZID=Europe/Madrid:20270105T100000\r\nEND:VEVENT\r\nEND:VCALENDAR"
+    )
+    assert parse(ics)[1]["start"] == "20270105T100000"
+
+
+def test_utc_event_times_are_shown_in_local_time():
+    local = datetime.datetime(2027, 1, 5, 23, 30, tzinfo=datetime.timezone.utc).astimezone()
+    assert app.format_ics_datetime("20270105T233000Z") == f"Day: {local:%Y-%m-%d} Time: {local:%H:%M}"
 
 
 def test_quickers_own_event_without_times():

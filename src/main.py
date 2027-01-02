@@ -180,10 +180,13 @@ def tr(text, **values):
 def format_ics_datetime(value):
     """Turns an iCalendar date-time (20260131T093000, 20260131T093000Z) or
     date (20260131) into readable text. Anything else is returned as is."""
-    match = re.match(r"^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?", (value or "").strip())
+    match = re.match(r"^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(?:\d{2}(Z)?)?)?", (value or "").strip())
     if not match:
         return value
-    year, month, day, hour, minute = match.groups()
+    year, month, day, hour, minute, utc = match.groups()
+    if utc:  # "Z" means UTC, so show the time it is here
+        moment = datetime.datetime(*map(int, (year, month, day, hour, minute)), tzinfo=datetime.timezone.utc)
+        year, month, day, hour, minute = moment.astimezone().strftime("%Y %m %d %H %M").split()
     if hour is None:
         return f"{year}-{month}-{day}"
     return tr("Day: {date} Time: {time}", date=f"{year}-{month}-{day}", time=f"{hour}:{minute}")
@@ -468,6 +471,8 @@ def _parse_bizcard(body):
 
 def _parse_event(text):
     unfolded = re.sub(r"\r?\n[ \t]", "", text)
+    # A time zone block before the event has its own DTSTART, often in 1970.
+    unfolded = re.sub(r"BEGIN:VTIMEZONE.*?END:VTIMEZONE", "", unfolded, flags=re.DOTALL | re.IGNORECASE)
     wanted = {"SUMMARY": "summary", "LOCATION": "location", "DTSTART": "start", "DTEND": "end", "DESCRIPTION": "description"}
     event = dict.fromkeys(wanted.values(), "")
     for line in re.split(r"\r\n|\n|\r", unfolded):
