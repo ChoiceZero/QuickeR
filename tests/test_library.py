@@ -141,6 +141,35 @@ async def test_importing_an_image_without_a_qr_says_so(start_app, data_dir, tmp_
     assert os.listdir(data_dir / "qr_codes") == []
 
 
+async def test_svg_files_are_not_offered_or_imported(start_app, data_dir, tmp_path, monkeypatch):
+    svg = tmp_path / "code.svg"
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    seen_extensions = []
+
+    class RecordingPicker:
+        async def pick_files(self, **kwargs):
+            seen_extensions.append(kwargs.get("allowed_extensions"))
+            return [ft.FilePickerFile(id=0, name=svg.name, size=1, path=str(svg))]
+
+    monkeypatch.setattr(app.ft, "FilePicker", RecordingPicker)
+    driver = await start_app()
+
+    await driver.click(driver.find(lambda c: isinstance(c, ft.FloatingActionButton) and getattr(c.icon, "icon", None) == ft.Icons.ADD_PHOTO_ALTERNATE_ROUNDED))
+
+    assert "svg" not in seen_extensions[0]
+    assert "Unsupported file type" in driver.text_of(open_dialog(driver).content)
+    assert os.listdir(data_dir / "qr_codes") == []
+
+    archive = tmp_path / "with_svg.zip"
+    with zipfile.ZipFile(archive, "w") as zipf:
+        zipf.writestr("qr_codes/vector.svg", svg.read_text())
+    pick(monkeypatch, archive)
+    await driver.click(driver.find(is_button("Import Library")))
+
+    assert "vector.svg" in driver.text_of(driver.page._dialogs.controls[-1].content)
+    assert os.listdir(data_dir / "qr_codes") == []
+
+
 async def test_library_zip_round_trip(start_app, data_dir, tmp_path, monkeypatch):
     save_qr_png(data_dir / "qr_codes", "Shop", "https://example.com/shop")
     save_qr_png(data_dir / "pinned_qr_codes", "Home", "https://example.com/home")

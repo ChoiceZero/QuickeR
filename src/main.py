@@ -89,7 +89,7 @@ QR_DIR = os.path.join(APP_DATA_DIR, "qr_codes")
 PINNED_DIR = os.path.join(APP_DATA_DIR, "pinned_qr_codes")
 SETTINGS_PATH = os.path.join(APP_DATA_DIR, "settings.json")
 
-ACCEPTED_FILETYPES = [".png", ".jpg", ".jpeg", ".webp",".svg"]
+ACCEPTED_FILETYPES = [".png", ".jpg", ".jpeg", ".webp"]
 
 os.makedirs(QR_DIR, exist_ok=True)
 os.makedirs(PINNED_DIR, exist_ok=True)
@@ -4232,7 +4232,7 @@ def main(page: ft.Page, show_settings=False):
                                 content=ft.Column(
                                     controls=[
                                     ft.Row(controls=[ft.Icon(icon=ft.Icons.SAVE_ALT_ROUNDED, color=ft.Colors.INVERSE_SURFACE), ft.Text(value=tr("Import"), size=25, color=ft.Colors.INVERSE_SURFACE, style=ft.TextStyle(weight=ft.FontWeight.BOLD))]),
-                                    ft.Text(value=tr("Select a .ZIP file to import. The containing QR codes will be added to your library, not replace the existing ones. If you want to add your own codes, they have to be image files (PNG, JPG, JPEG, WEBP or SVG)."), size=15, color=ft.Colors.INVERSE_SURFACE),
+                                    ft.Text(value=tr("Select a .ZIP file to import. The containing QR codes will be added to your library, not replace the existing ones. If you want to add your own codes, they have to be image files (PNG, JPG, JPEG or WEBP)."), size=15, color=ft.Colors.INVERSE_SURFACE),
                                     ft.Button(
                                         content=ft.Text(value=tr("Import Library"), color=ft.Colors.SURFACE, size=16), color=ft.Colors.SURFACE, icon=ft.Icons.CREATE_NEW_FOLDER_ROUNDED,
                                         on_click=lambda e: asyncio.ensure_future(import_library_from_zip()),
