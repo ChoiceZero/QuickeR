@@ -156,7 +156,7 @@
     },
     "As logos take up a big chunk of the QR's area, scanability may be greatly reduced. Thus, error correction is overrided to level H, though no guarantees it will work.": {
       "es": "Como los logos ocupan una gran parte del área del QR, la capacidad de escaneo puede reducirse mucho. Por ello, la corrección de errores se fuerza al nivel H, aunque no hay garantías de que funcione.",
-      "eu": "Logoek QRaren area handi bat hartzen dutenez, eskaneatzeko gaitasuna asko murriztu daiteke. Horregatik, erroreen zuzenketa H mailara behartzen da, nahiz eta ez dagoen funtzionatuko duenik bermatzen.",
+      "eu": "Logoek QRaren zati handi bat hartzen dutenez, eskaneatzeko gaitasuna asko murritz daiteke. Horregatik, erroreen zuzenketa H mailara behartzen da, nahiz eta ezin den bermatu funtzionatuko duenik.",
       "fr": "Les logos occupant une grande partie de la surface du QR, la lisibilité peut être fortement réduite. La correction d'erreurs est donc forcée au niveau H, sans garantie de bon fonctionnement.",
       "de": "Da Logos einen großen Teil der QR-Fläche einnehmen, kann die Scanbarkeit stark sinken. Deshalb wird die Fehlerkorrektur auf Stufe H gesetzt, eine Garantie für die Funktion gibt es jedoch nicht.",
       "pt": "Como os logotipos ocupam uma grande parte da área do QR, a capacidade de leitura pode ser bastante reduzida. Por isso, a correção de erros é forçada para o nível H, mas não há garantia de que funcione.",
@@ -196,7 +196,7 @@
     },
     "By default, the dark squares of the QR are raised, thus the dark area protrudes.\nInvert this so the light modules are raised and the dark areas are indented instead?": {
       "es": "De forma predeterminada, los cuadrados oscuros del QR sobresalen, por lo que la zona oscura queda en relieve.\n¿Invertirlo para que sobresalgan los módulos claros y las zonas oscuras queden hundidas?",
-      "eu": "Berez, QRaren koadro ilunak nabarmentzen dira, beraz area iluna irtengo da.\nAlderantzikatu nahi duzu, modulu argiak irten daitezen eta area ilunak hondoratu daitezen?",
+      "eu": "Berez, QRaren lauki ilunak goratuta daude, beraz eremu iluna irtenda dago.\nAlderantzikatu nahi duzu, modulu argiak goratuta eta eremu ilunak hondoratuta gera daitezen?",
       "fr": "Par défaut, les carrés sombres du QR sont en relief, donc la zone sombre dépasse.\nInverser pour que ce soient les modules clairs qui soient en relief et les zones sombres en creux ?",
       "de": "Standardmäßig sind die dunklen Quadrate des QR-Codes erhaben, die dunkle Fläche steht also hervor.\nUmkehren, sodass die hellen Module erhaben und die dunklen Flächen vertieft sind?",
       "pt": "Por padrão, os quadrados escuros do QR ficam em relevo, ou seja, a área escura se projeta.\nInverter para que os módulos claros fiquem em relevo e as áreas escuras fiquem rebaixadas?",
@@ -220,7 +220,7 @@
     },
     "Check out the web app!": {
       "es": "¡Echa un vistazo a la aplicación web!",
-      "eu": "Begiratu web aplikazioari!",
+      "eu": "Eman begiratu bat web aplikazioari!",
       "fr": "Découvrez l'application web !",
       "de": "Sieh dir die Web-App an!",
       "pt": "Confira o aplicativo web!",
@@ -316,7 +316,7 @@
     },
     "Contribute code or report bugs in order to improve the project as a community effort.": {
       "es": "Aporta código o informa de errores para mejorar el proyecto entre todos.",
-      "eu": "Eman kodea edo jakinarazi akatsak proiektua komunitatearen artean hobetzeko.",
+      "eu": "Egin kode-ekarpenak edo jakinarazi akatsak proiektua guztion artean hobetzeko.",
       "fr": "Contribuez au code ou signalez des bugs pour améliorer le projet ensemble.",
       "de": "Trage Code bei oder melde Fehler, um das Projekt gemeinsam zu verbessern.",
       "pt": "Contribua com código ou relate erros para melhorar o projeto em comunidade.",
@@ -460,7 +460,7 @@
     },
     "Developer (aka ChoiceZero)": {
       "es": "Desarrollador (alias ChoiceZero)",
-      "eu": "Garatzailea (ChoiceZero izenez ere)",
+      "eu": "Garatzailea (ChoiceZero izenez ere ezaguna)",
       "fr": "Développeur (alias ChoiceZero)",
       "de": "Entwickler (alias ChoiceZero)",
       "pt": "Desenvolvedor (também conhecido como ChoiceZero)",
@@ -700,7 +700,7 @@
     },
     "Exporting": {
       "es": "Exportando",
-      "eu": "Esportatzen",
+      "eu": "Esportatzea",
       "fr": "Exportation",
       "de": "Exportieren",
       "pt": "Exportando",
@@ -708,7 +708,7 @@
     },
     "Exporting QR...": {
       "es": "Exportando QR...",
-      "eu": "QR esportatzen...",
+      "eu": "QRa esportatzen...",
       "fr": "Exportation du QR...",
       "de": "QR-Code wird exportiert...",
       "pt": "Exportando QR...",
@@ -716,7 +716,7 @@
     },
     "Exporting STL...": {
       "es": "Exportando STL...",
-      "eu": "STL esportatzen...",
+      "eu": "STLa esportatzen...",
       "fr": "Exportation du STL...",
       "de": "STL wird exportiert...",
       "pt": "Exportando STL...",
@@ -860,7 +860,7 @@
     },
     "Help spread the word about the app and recommend it to others. The more users, the more interest in the project!": {
       "es": "Ayuda a difundir la aplicación y recomiéndala a otras personas. ¡Cuantos más usuarios, más interés en el proyecto!",
-      "eu": "Lagundu aplikazioa zabaltzen eta gomendatu beste batzuei. Zenbat eta erabiltzaile gehiago, orduan eta interes handiagoa proiektuarentzat!",
+      "eu": "Lagundu aplikazioa zabaltzen eta gomendatu beste batzuei. Zenbat eta erabiltzaile gehiago, orduan eta interes handiagoa proiektuarekiko!",
       "fr": "Aidez à faire connaître l'application et recommandez-la autour de vous. Plus il y a d'utilisateurs, plus le projet suscite d'intérêt !",
       "de": "Hilf mit, die App bekannt zu machen, und empfiehl sie weiter. Je mehr Nutzer, desto mehr Interesse am Projekt!",
       "pt": "Ajude a divulgar o aplicativo e recomende-o a outras pessoas. Quanto mais usuários, mais interesse no projeto!",
@@ -876,7 +876,7 @@
     },
     "If the QR was imported from a different source, it may have a different structure and thus diplay an error or incorrect information. If that is not the case, open a bug report issue on the GitHub repository.": {
       "es": "Si el QR se importó de otra fuente, puede tener una estructura distinta y mostrar un error o información incorrecta. Si no es el caso, abre una incidencia de error en el repositorio de GitHub.",
-      "eu": "QRa beste iturri batetik inportatu bada, egitura ezberdina izan dezake eta errore bat edo informazio okerra erakutsi. Hala ez bada, ireki akats-txosten bat GitHub biltegian.",
+      "eu": "QRa beste iturri batetik inportatu bada, egitura desberdina izan dezake eta errore bat edo informazio okerra erakutsi. Hala ez bada, ireki akats-txosten bat GitHub biltegian.",
       "fr": "Si le QR a été importé depuis une autre source, sa structure peut différer et afficher une erreur ou des informations incorrectes. Si ce n'est pas le cas, ouvrez un ticket de bug sur le dépôt GitHub.",
       "de": "Wurde der QR-Code aus einer anderen Quelle importiert, kann er eine andere Struktur haben und einen Fehler oder falsche Informationen anzeigen. Falls das nicht der Fall ist, eröffne bitte ein Fehlerticket im GitHub-Repository.",
       "pt": "Se o QR foi importado de outra fonte, ele pode ter uma estrutura diferente e exibir um erro ou informações incorretas. Se não for esse o caso, abra um relatório de erro no repositório do GitHub.",
@@ -884,7 +884,7 @@
     },
     "If the QR was imported from a different source, it may have a different structure and thus diplay an error. If this is the case, you may ignore the error message. If not, please open a bug report issue on the GitHub repository.": {
       "es": "Si el QR se importó de otra fuente, puede tener una estructura distinta y mostrar un error. En ese caso, puedes ignorar el mensaje de error. Si no, abre una incidencia de error en el repositorio de GitHub.",
-      "eu": "QRa beste iturri batetik inportatu bada, egitura ezberdina izan dezake eta errore bat erakutsi. Hala bada, errore-mezua ez ikusi egin dezakezu. Bestela, ireki akats-txosten bat GitHub biltegian.",
+      "eu": "QRa beste iturri batetik inportatu bada, egitura desberdina izan dezake eta errore bat erakutsi. Hala bada, ez egin jaramonik errore-mezuari. Bestela, ireki akats-txosten bat GitHub biltegian.",
       "fr": "Si le QR a été importé depuis une autre source, sa structure peut différer et afficher une erreur. Dans ce cas, vous pouvez ignorer le message d'erreur. Sinon, ouvrez un ticket de bug sur le dépôt GitHub.",
       "de": "Wurde der QR-Code aus einer anderen Quelle importiert, kann er eine andere Struktur haben und einen Fehler anzeigen. In diesem Fall kannst du die Fehlermeldung ignorieren. Andernfalls eröffne bitte ein Fehlerticket im GitHub-Repository.",
       "pt": "Se o QR foi importado de outra fonte, ele pode ter uma estrutura diferente e exibir um erro. Nesse caso, você pode ignorar a mensagem de erro. Se não, abra um relatório de erro no repositório do GitHub.",
@@ -892,7 +892,7 @@
     },
     "If you want to support the project, you can do so by leaving a tip via Buy Me a Coffee or GitHub Sponsors.": {
       "es": "Si quieres apoyar el proyecto, puedes dejar una propina a través de Buy Me a Coffee o GitHub Sponsors.",
-      "eu": "Proiektua babestu nahi baduzu, esku-diru bat utzi dezakezu Buy Me a Coffee edo GitHub Sponsors bidez.",
+      "eu": "Proiektua babestu nahi baduzu, eskupeko bat utz dezakezu Buy Me a Coffee edo GitHub Sponsors bidez.",
       "fr": "Si vous souhaitez soutenir le projet, vous pouvez laisser un pourboire via Buy Me a Coffee ou GitHub Sponsors.",
       "de": "Wenn du das Projekt unterstützen möchtest, kannst du über Buy Me a Coffee oder GitHub Sponsors ein Trinkgeld geben.",
       "pt": "Se quiser apoiar o projeto, você pode deixar uma gorjeta pelo Buy Me a Coffee ou GitHub Sponsors.",
@@ -916,7 +916,7 @@
     },
     "Import Complete (with skipped files)!": {
       "es": "¡Importación completada (con archivos omitidos)!",
-      "eu": "Inportazioa amaituta (saltatutako fitxategiekin)!",
+      "eu": "Inportazioa amaituta (baztertutako fitxategiekin)!",
       "fr": "Importation terminée (avec des fichiers ignorés) !",
       "de": "Import abgeschlossen (mit übersprungenen Dateien)!",
       "pt": "Importação concluída (com arquivos ignorados)!",
@@ -1108,7 +1108,7 @@
     },
     "Made with ❤️ in the Basque Country, Spain.": {
       "es": "Hecho con ❤️ en el País Vasco, España.",
-      "eu": "❤️-z eginda Euskal Herrian, Espainian.",
+      "eu": "❤️-z egina Euskal Herrian, Espainian.",
       "fr": "Fait avec ❤️ au Pays basque, en Espagne.",
       "de": "Mit ❤️ im Baskenland, Spanien, gemacht.",
       "pt": "Feito com ❤️ no País Basco, Espanha.",
@@ -1156,7 +1156,7 @@
     },
     "Name your QR code": {
       "es": "Ponle nombre a tu código QR",
-      "eu": "Eman izena zure QR kodeari",
+      "eu": "Jarri izena zure QR kodeari",
       "fr": "Nommez votre code QR",
       "de": "Gib deinem QR-Code einen Namen",
       "pt": "Dê um nome ao seu código QR",
@@ -1252,7 +1252,7 @@
     },
     "ONE TIME": {
       "es": "ÚNICO",
-      "eu": "BEHIN BAKARRIK",
+      "eu": "BEHIN BAKARREKOA",
       "fr": "UNIQUE",
       "de": "EINMALIG",
       "pt": "ÚNICO",
@@ -1284,7 +1284,7 @@
     },
     "Order:\nBy default, QRs are ordered from newest to oldest. To toggle the order, click on the arrow button.\n\nFilter:\nTo filter by the pinned state, select the corresponding option.": {
       "es": "Orden:\nDe forma predeterminada, los QR se ordenan del más nuevo al más antiguo. Para cambiar el orden, pulsa el botón de la flecha.\n\nFiltro:\nPara filtrar por estado de fijado, selecciona la opción correspondiente.",
-      "eu": "Ordena:\nBerez, QRak berrienetik zaharrenera ordenatzen dira. Ordena aldatzeko, sakatu geziaren botoia.\n\nIragazkia:\nFinkatuta egoeraren arabera iragazteko, hautatu dagokion aukera.",
+      "eu": "Ordena:\nBerez, QRak berrienetik zaharrenera ordenatzen dira. Ordena aldatzeko, sakatu geziaren botoia.\n\nIragazkia:\nFinkatze-egoeraren arabera iragazteko, hautatu dagokion aukera.",
       "fr": "Tri :\nPar défaut, les QR sont triés du plus récent au plus ancien. Pour inverser l'ordre, appuyez sur le bouton fléché.\n\nFiltre :\nPour filtrer selon l'état épinglé, sélectionnez l'option correspondante.",
       "de": "Reihenfolge:\nStandardmäßig sind QR-Codes vom neuesten zum ältesten sortiert. Zum Umschalten tippe auf die Pfeil-Schaltfläche.\n\nFilter:\nUm nach dem Angeheftet-Status zu filtern, wähle die entsprechende Option.",
       "pt": "Ordem:\nPor padrão, os QRs são ordenados do mais novo para o mais antigo. Para alternar a ordem, toque no botão da seta.\n\nFiltro:\nPara filtrar pelo estado de fixação, selecione a opção correspondente.",
@@ -1396,7 +1396,7 @@
     },
     "Please enter a different tag name": {
       "es": "Introduce un nombre de etiqueta distinto",
-      "eu": "Sartu etiketa-izen ezberdin bat",
+      "eu": "Sartu etiketa-izen desberdin bat",
       "fr": "Veuillez saisir un autre nom d'étiquette",
       "de": "Bitte gib einen anderen Namen ein",
       "pt": "Digite um nome de etiqueta diferente",
@@ -1612,7 +1612,7 @@
     },
     "STL Complete!": {
       "es": "¡STL completado!",
-      "eu": "STL amaituta!",
+      "eu": "STLa amaituta!",
       "fr": "STL terminé !",
       "de": "STL abgeschlossen!",
       "pt": "STL concluído!",
@@ -1620,7 +1620,7 @@
     },
     "STL exported to {destination_path}": {
       "es": "STL exportado a {destination_path}",
-      "eu": "STL hona esportatu da: {destination_path}",
+      "eu": "STLa hona esportatu da: {destination_path}",
       "fr": "STL exporté vers {destination_path}",
       "de": "STL exportiert nach {destination_path}",
       "pt": "STL exportado para {destination_path}",
@@ -1666,13 +1666,13 @@
       "pt": "Ver detalhes de privacidade",
       "it": "Vedi i dettagli sulla privacy"
     },
-    "Select a .ZIP file to import. The containing QR codes will be added to your library, not replace the existing ones. If you want to add your own codes, they have to be image files (PNG, JPG, JPEG, WEBP or SVG).": {
-      "es": "Selecciona un archivo .ZIP para importar. Los códigos QR que contenga se añadirán a tu biblioteca sin reemplazar los existentes. Si quieres añadir tus propios códigos, deben ser archivos de imagen (PNG, JPG, JPEG, WEBP o SVG).",
-      "eu": "Hautatu inportatzeko .ZIP fitxategi bat. Barruko QR kodeak zure liburutegian gehituko dira, daudenak ordezkatu gabe. Zure kodeak gehitu nahi badituzu, irudi-fitxategiak izan behar dira (PNG, JPG, JPEG, WEBP edo SVG).",
-      "fr": "Sélectionnez un fichier .ZIP à importer. Les codes QR qu'il contient seront ajoutés à votre bibliothèque sans remplacer les existants. Pour ajouter vos propres codes, ce doivent être des fichiers image (PNG, JPG, JPEG, WEBP ou SVG).",
-      "de": "Wähle eine .ZIP-Datei zum Importieren. Die enthaltenen QR-Codes werden deiner Bibliothek hinzugefügt und ersetzen die vorhandenen nicht. Eigene Codes müssen Bilddateien sein (PNG, JPG, JPEG, WEBP oder SVG).",
-      "pt": "Selecione um arquivo .ZIP para importar. Os códigos QR contidos nele serão adicionados à sua biblioteca, sem substituir os existentes. Se quiser adicionar seus próprios códigos, eles devem ser arquivos de imagem (PNG, JPG, JPEG, WEBP ou SVG).",
-      "it": "Seleziona un file .ZIP da importare. I codici QR contenuti verranno aggiunti alla tua libreria senza sostituire quelli esistenti. Se vuoi aggiungere i tuoi codici, devono essere file immagine (PNG, JPG, JPEG, WEBP o SVG)."
+    "Select a .ZIP file to import. The containing QR codes will be added to your library, not replace the existing ones. If you want to add your own codes, they have to be image files (PNG, JPG, JPEG or WEBP).": {
+      "es": "Selecciona un archivo .ZIP para importar. Los códigos QR que contenga se añadirán a tu biblioteca sin reemplazar los existentes. Si quieres añadir tus propios códigos, deben ser archivos de imagen (PNG, JPG, JPEG o WEBP).",
+      "eu": "Hautatu inportatzeko .ZIP fitxategi bat. Barruko QR kodeak zure liburutegira gehituko dira, daudenak ordezkatu gabe. Zure kodeak gehitu nahi badituzu, irudi-fitxategiak izan behar dute (PNG, JPG, JPEG edo WEBP).",
+      "fr": "Sélectionnez un fichier .ZIP à importer. Les codes QR qu'il contient seront ajoutés à votre bibliothèque sans remplacer les existants. Pour ajouter vos propres codes, ce doivent être des fichiers image (PNG, JPG, JPEG ou WEBP).",
+      "de": "Wähle eine .ZIP-Datei zum Importieren. Die enthaltenen QR-Codes werden deiner Bibliothek hinzugefügt und ersetzen die vorhandenen nicht. Eigene Codes müssen Bilddateien sein (PNG, JPG, JPEG oder WEBP).",
+      "pt": "Selecione um arquivo .ZIP para importar. Os códigos QR contidos nele serão adicionados à sua biblioteca, sem substituir os existentes. Se quiser adicionar seus próprios códigos, eles devem ser arquivos de imagem (PNG, JPG, JPEG ou WEBP).",
+      "it": "Seleziona un file .ZIP da importare. I codici QR contenuti verranno aggiunti alla tua libreria senza sostituire quelli esistenti. Se vuoi aggiungere i tuoi codici, devono essere file immagine (PNG, JPG, JPEG o WEBP)."
     },
     "Select folder to export QR": {
       "es": "Selecciona la carpeta donde exportar el QR",
@@ -1684,7 +1684,7 @@
     },
     "Select folder to export STL": {
       "es": "Selecciona la carpeta donde exportar el STL",
-      "eu": "Hautatu STL esportatzeko karpeta",
+      "eu": "Hautatu STLa esportatzeko karpeta",
       "fr": "Sélectionnez le dossier d'exportation du STL",
       "de": "Ordner für den STL-Export auswählen",
       "pt": "Selecione a pasta para exportar o STL",
@@ -1788,7 +1788,7 @@
     },
     "Steps:\n1. Click on the image icon above the '+'.\n2. Select an image from your device.\nDone! The QR code will be automatically added to the library.": {
       "es": "Pasos:\n1. Pulsa el icono de imagen sobre el '+'.\n2. Selecciona una imagen de tu dispositivo.\n¡Listo! El código QR se añadirá automáticamente a la biblioteca.",
-      "eu": "Urratsak:\n1. Sakatu '+'-ren gaineko irudi-ikonoa.\n2. Hautatu irudi bat zure gailutik.\nEginda! QR kodea automatikoki gehituko da liburutegian.",
+      "eu": "Urratsak:\n1. Sakatu '+'-ren gaineko irudi-ikonoa.\n2. Hautatu irudi bat zure gailutik.\nEginda! QR kodea automatikoki gehituko da liburutegira.",
       "fr": "Étapes :\n1. Appuyez sur l'icône d'image au-dessus du « + ».\n2. Sélectionnez une image sur votre appareil.\nC'est tout ! Le code QR sera ajouté automatiquement à la bibliothèque.",
       "de": "Schritte:\n1. Tippe auf das Bild-Symbol über dem „+“.\n2. Wähle ein Bild von deinem Gerät.\nFertig! Der QR-Code wird automatisch zur Bibliothek hinzugefügt.",
       "pt": "Passos:\n1. Toque no ícone de imagem acima do '+'.\n2. Selecione uma imagem do seu dispositivo.\nPronto! O código QR será adicionado automaticamente à biblioteca.",
@@ -1820,7 +1820,7 @@
     },
     "Success! Some files were skipped:\n{files}": {
       "es": "¡Éxito! Se omitieron algunos archivos:\n{files}",
-      "eu": "Ongi! Fitxategi batzuk saltatu dira:\n{files}",
+      "eu": "Ongi! Fitxategi batzuk baztertu dira:\n{files}",
       "fr": "Succès ! Certains fichiers ont été ignorés :\n{files}",
       "de": "Erfolg! Einige Dateien wurden übersprungen:\n{files}",
       "pt": "Sucesso! Alguns arquivos foram ignorados:\n{files}",
@@ -1898,6 +1898,14 @@
       "pt": "O aplicativo não precisa de permissões.",
       "it": "L'app non richiede permessi."
     },
+    "The event can't end before it starts.": {
+      "es": "El evento no puede terminar antes de empezar.",
+      "eu": "Ekitaldia ezin da hasi baino lehen amaitu.",
+      "fr": "L'événement ne peut pas se terminer avant de commencer.",
+      "de": "Der Termin kann nicht enden, bevor er beginnt.",
+      "pt": "O evento não pode terminar antes de começar.",
+      "it": "L'evento non può terminare prima di iniziare."
+    },
     "The name contains invalid characters.": {
       "es": "El nombre contiene caracteres no válidos.",
       "eu": "Izenak baliogabeko karaktereak ditu.",
@@ -1908,7 +1916,7 @@
     },
     "The selected colors have low contrast. This may result in a QR code that is difficult to scan. Do you want to continue?": {
       "es": "Los colores seleccionados tienen poco contraste. Esto puede dificultar el escaneo del código QR. ¿Quieres continuar?",
-      "eu": "Hautatutako koloreek kontraste baxua dute. Horrek QR kodea eskaneatzea zailtzea eragin dezake. Jarraitu nahi duzu?",
+      "eu": "Hautatutako koloreek kontraste baxua dute. Horrek QR kodea eskaneatzea zail dezake. Jarraitu nahi duzu?",
       "fr": "Les couleurs sélectionnées ont un faible contraste. Le code QR pourrait être difficile à scanner. Voulez-vous continuer ?",
       "de": "Die gewählten Farben haben einen geringen Kontrast. Der QR-Code lässt sich dadurch möglicherweise schwer scannen. Möchtest du fortfahren?",
       "pt": "As cores selecionadas têm pouco contraste. Isso pode dificultar a leitura do código QR. Deseja continuar?",
@@ -1916,7 +1924,7 @@
     },
     "The selected colors have moderate contrast. This may result in a QR code that is difficult to scan. Do you want to continue?": {
       "es": "Los colores seleccionados tienen un contraste moderado. Esto puede dificultar el escaneo del código QR. ¿Quieres continuar?",
-      "eu": "Hautatutako koloreek kontraste ertaina dute. Horrek QR kodea eskaneatzea zailtzea eragin dezake. Jarraitu nahi duzu?",
+      "eu": "Hautatutako koloreek kontraste ertaina dute. Horrek QR kodea eskaneatzea zail dezake. Jarraitu nahi duzu?",
       "fr": "Les couleurs sélectionnées ont un contraste modéré. Le code QR pourrait être difficile à scanner. Voulez-vous continuer ?",
       "de": "Die gewählten Farben haben einen mittleren Kontrast. Der QR-Code lässt sich dadurch möglicherweise schwer scannen. Möchtest du fortfahren?",
       "pt": "As cores selecionadas têm contraste moderado. Isso pode dificultar a leitura do código QR. Deseja continuar?",
@@ -1964,7 +1972,7 @@
     },
     "Tip": {
       "es": "Propina",
-      "eu": "Esku-dirua",
+      "eu": "Eskupekoa",
       "fr": "Pourboire",
       "de": "Trinkgeld",
       "pt": "Gorjeta",
@@ -1972,7 +1980,7 @@
     },
     "To view a QR, its actions and its details, click on its row/entry.\n\nActions:\n- Delete\n- Export\n- Share\n- Pin\n\nThe info is in their respective sections.": {
       "es": "Para ver un QR, sus acciones y sus detalles, pulsa su fila o entrada.\n\nAcciones:\n- Eliminar\n- Exportar\n- Compartir\n- Fijar\n\nLa información está en sus secciones respectivas.",
-      "eu": "QR bat, bere ekintzak eta xehetasunak ikusteko, sakatu bere lerroan edo sarreran.\n\nEkintzak:\n- Ezabatu\n- Esportatu\n- Partekatu\n- Finkatu\n\nInformazioa dagozkien ataletan dago.",
+      "eu": "QR bat, haren ekintzak eta xehetasunak ikusteko, sakatu dagokion lerroan edo sarreran.\n\nEkintzak:\n- Ezabatu\n- Esportatu\n- Partekatu\n- Finkatu\n\nInformazioa dagozkien ataletan dago.",
       "fr": "Pour voir un QR, ses actions et ses détails, appuyez sur sa ligne.\n\nActions :\n- Supprimer\n- Exporter\n- Partager\n- Épingler\n\nLes informations se trouvent dans leurs sections respectives.",
       "de": "Um einen QR-Code, seine Aktionen und Details anzusehen, tippe auf seinen Eintrag.\n\nAktionen:\n- Löschen\n- Exportieren\n- Teilen\n- Anheften\n\nDie Infos stehen in den jeweiligen Abschnitten.",
       "pt": "Para ver um QR, suas ações e seus detalhes, toque na linha ou entrada dele.\n\nAções:\n- Excluir\n- Exportar\n- Compartilhar\n- Fixar\n\nAs informações estão nas respectivas seções.",

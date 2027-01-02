@@ -89,7 +89,7 @@ QR_DIR = os.path.join(APP_DATA_DIR, "qr_codes")
 PINNED_DIR = os.path.join(APP_DATA_DIR, "pinned_qr_codes")
 SETTINGS_PATH = os.path.join(APP_DATA_DIR, "settings.json")
 
-ACCEPTED_FILETYPES = [".png", ".jpg", ".jpeg", ".webp",".svg"]
+ACCEPTED_FILETYPES = [".png", ".jpg", ".jpeg", ".webp"]
 
 os.makedirs(QR_DIR, exist_ok=True)
 os.makedirs(PINNED_DIR, exist_ok=True)
@@ -180,10 +180,13 @@ def tr(text, **values):
 def format_ics_datetime(value):
     """Turns an iCalendar date-time (20260131T093000, 20260131T093000Z) or
     date (20260131) into readable text. Anything else is returned as is."""
-    match = re.match(r"^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?", (value or "").strip())
+    match = re.match(r"^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(?:\d{2}(Z)?)?)?", (value or "").strip())
     if not match:
         return value
-    year, month, day, hour, minute = match.groups()
+    year, month, day, hour, minute, utc = match.groups()
+    if utc:  # "Z" means UTC, so show the time it is here
+        moment = datetime.datetime(*map(int, (year, month, day, hour, minute)), tzinfo=datetime.timezone.utc)
+        year, month, day, hour, minute = moment.astimezone().strftime("%Y %m %d %H %M").split()
     if hour is None:
         return f"{year}-{month}-{day}"
     return tr("Day: {date} Time: {time}", date=f"{year}-{month}-{day}", time=f"{hour}:{minute}")
@@ -468,6 +471,8 @@ def _parse_bizcard(body):
 
 def _parse_event(text):
     unfolded = re.sub(r"\r?\n[ \t]", "", text)
+    # A time zone block before the event has its own DTSTART, often in 1970.
+    unfolded = re.sub(r"BEGIN:VTIMEZONE.*?END:VTIMEZONE", "", unfolded, flags=re.DOTALL | re.IGNORECASE)
     wanted = {"SUMMARY": "summary", "LOCATION": "location", "DTSTART": "start", "DTEND": "end", "DESCRIPTION": "description"}
     event = dict.fromkeys(wanted.values(), "")
     for line in re.split(r"\r\n|\n|\r", unfolded):
@@ -976,7 +981,8 @@ class StlBuilder:
                     if not bw[top, left]:
                         continue
                     x0, x1 = left * s, right * s
-                    y0, y1 = top * s, bottom * s
+                    # Image rows count down and the model's Y axis points up.
+                    y0, y1 = (h - bottom) * s, (h - top) * s
 
                     self._write_quad(f, (x0, y0, top_h), (x1, y0, top_h), (x1, y1, top_h), (x0, y1, top_h))
                     self._write_quad(f, (x0, y0, base_h), (x1, y0, base_h), (x1, y0, top_h), (x0, y0, top_h))
@@ -1006,8 +1012,11 @@ def show_message(page, title, text):
 
 def valid_name(page, name):
     """Checks a QR name and tells the user when it can't be used as a file name."""
-    if any(c in name for c in INVALID_NAME_CHARS):
-        show_message(page, tr("Error"), tr("The name contains invalid characters.") + f" ({' '.join(INVALID_NAME_CHARS)})")
+    # A leading dot hides the file, and the library can't list a code named just ".".
+    hidden = name.strip().startswith(".")
+    if hidden or any(c in name for c in INVALID_NAME_CHARS):
+        invalid = "." if hidden else INVALID_NAME_CHARS
+        show_message(page, tr("Error"), tr("The name contains invalid characters.") + f" ({' '.join(invalid)})")
         return False
     return True
 
@@ -1275,9 +1284,12 @@ class QRCodes:
         self.page.show_dialog(download_dialog)
 
     def _export_filename(self):
-        """The name typed in the export dialog, or None after asking for one."""
+        """The name typed in the export dialog, or None after asking for a usable one."""
         if not self.filetext.value:
             show_message(self.page, tr("Filename required"), tr("Please enter a filename first"))
+            return None
+        # The code's own name already is a file name, so only a typed one needs the check.
+        if self.filetext.value != self.tag_name and not valid_name(self.page, self.filetext.value):
             return None
         return self.filetext.value
 
@@ -2699,11 +2711,7 @@ def main(page: ft.Page, show_settings=False):
         appearance = read_settings()["Appearance"]
         if appearance == "System":
             style_appearance_buttons(0)
-            brightness = page.platform_brightness
-            if brightness == ft.Brightness.DARK:
-                page.theme_mode = ft.ThemeMode.DARK
-            elif brightness == ft.Brightness.LIGHT:
-                page.theme_mode = ft.ThemeMode.LIGHT
+            page.theme_mode = ft.ThemeMode.SYSTEM
         elif appearance == "Dark":
             style_appearance_buttons(2)
             page.theme_mode = ft.ThemeMode.DARK
@@ -3162,6 +3170,35 @@ def main(page: ft.Page, show_settings=False):
                 return False
         return True
 
+    def coordinates():
+        # Many phone keyboards only offer a decimal comma, but geo: separates the two values with it.
+        return [field.value.strip().replace(",", ".") for field in (location_lat, location_lng)]
+
+    def event_range():
+        """Returns the (start, end) of the event, or None while something isn't picked."""
+        if not (date_picker.start_value and date_picker.end_value and start_time_picker.value and end_time_picker.value):
+            return None
+        return (
+            datetime.datetime.combine(normalize_picker_date(date_picker.start_value), start_time_picker.value),
+            datetime.datetime.combine(normalize_picker_date(date_picker.end_value), end_time_picker.value),
+        )
+
+    def invalid_field_message():
+        """Returns what is wrong with the filled-in fields, or None."""
+        if qr_type_dropdown.value == "Location":
+            try:
+                lat, lng = map(float, coordinates())
+                valid = abs(lat) <= 90 and abs(lng) <= 180
+            except ValueError:
+                valid = False
+            if not valid:
+                return tr("Please enter the coordinates in decimal format (e.g., 43.03500, -2.77988).")
+        elif qr_type_dropdown.value == "Event":
+            start, end = event_range()
+            if end < start:
+                return tr("The event can't end before it starts.")
+        return None
+
     def check_qr_contrast(fill, back):
         try:
             f_hex = normalize_hex(fill)
@@ -3189,6 +3226,11 @@ def main(page: ft.Page, show_settings=False):
     def qr_create_triggered():
         if not input_checker():
             show_message(page, tr("Missing required fields"), tr("Please fill in all required fields for the selected QR type."))
+            return
+
+        problem = invalid_field_message()
+        if problem:
+            show_message(page, tr("Error"), problem)
             return
 
         if not valid_name(page, tag_input.value):
@@ -3248,6 +3290,8 @@ def main(page: ft.Page, show_settings=False):
                 ]:
                 item.value = ""
             date_picker.start_value = date_picker.end_value = None
+            start_time_picker.value = end_time_picker.value = None
+            prop_changed()  # or the next code opens with this one in the preview
         page.update()
 
     async def pick_logo():
@@ -3373,9 +3417,7 @@ def main(page: ft.Page, show_settings=False):
             return f"SMSTO:+{sms_prefix.value}{sms_number.value}:{sms_message.value}"
 
         if qr_type_dropdown.value == "Location":
-            # Many phone keyboards only offer a decimal comma, but geo: separates the two values with it.
-            lat, lng = (field.value.strip().replace(",", ".") for field in (location_lat, location_lng))
-            return f"geo:{lat},{lng}"
+            return f"geo:{','.join(coordinates())}"
 
         if qr_type_dropdown.value == "Contact":
             phone = contact_phone_number.value.strip()
@@ -3392,13 +3434,9 @@ def main(page: ft.Page, show_settings=False):
 
         if qr_type_dropdown.value == "Event":
             dates = ""
-            if date_picker.start_value and date_picker.end_value and start_time_picker.value and end_time_picker.value:
-                start_date = normalize_picker_date(date_picker.start_value)
-                end_date = normalize_picker_date(date_picker.end_value)
-                dates = (
-                    f"DTSTART:{start_date.strftime('%Y%m%d')}T{start_time_picker.value.strftime('%H%M%S')}\r\n"
-                    f"DTEND:{end_date.strftime('%Y%m%d')}T{end_time_picker.value.strftime('%H%M%S')}\r\n"
-                )
+            if picked := event_range():
+                start, end = picked
+                dates = f"DTSTART:{start:%Y%m%dT%H%M%S}\r\nDTEND:{end:%Y%m%dT%H%M%S}\r\n"
             return (
                 f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
                 f"SUMMARY:{vcard_escape(event_title.value)}\r\nLOCATION:{vcard_escape(event_location.value)}\r\n"
@@ -3549,8 +3587,9 @@ def main(page: ft.Page, show_settings=False):
     event_title = ft.TextField(expand=True, border_width=0, hint_text=tr("Event title"), on_change=lambda e: prop_changed())
     event_location = ft.TextField(expand=True, border_width=0, hint_text=tr("Location name"), on_change=lambda e: prop_changed())
     date_picker = ft.DateRangePicker(open=False, on_change=lambda e: prop_changed())
-    start_time_picker = ft.TimePicker(open=False, on_change=lambda e: prop_changed())
-    end_time_picker = ft.TimePicker(open=False, on_change=lambda e: prop_changed())
+    # Flet fills in the current time unless told not to, which would pass as a picked time.
+    start_time_picker = ft.TimePicker(value=None, open=False, on_change=lambda e: prop_changed())
+    end_time_picker = ft.TimePicker(value=None, open=False, on_change=lambda e: prop_changed())
     page.overlay.append(date_picker)
     page.overlay.append(start_time_picker)
     page.overlay.append(end_time_picker)
@@ -4193,7 +4232,7 @@ def main(page: ft.Page, show_settings=False):
                                 content=ft.Column(
                                     controls=[
                                     ft.Row(controls=[ft.Icon(icon=ft.Icons.SAVE_ALT_ROUNDED, color=ft.Colors.INVERSE_SURFACE), ft.Text(value=tr("Import"), size=25, color=ft.Colors.INVERSE_SURFACE, style=ft.TextStyle(weight=ft.FontWeight.BOLD))]),
-                                    ft.Text(value=tr("Select a .ZIP file to import. The containing QR codes will be added to your library, not replace the existing ones. If you want to add your own codes, they have to be image files (PNG, JPG, JPEG, WEBP or SVG)."), size=15, color=ft.Colors.INVERSE_SURFACE),
+                                    ft.Text(value=tr("Select a .ZIP file to import. The containing QR codes will be added to your library, not replace the existing ones. If you want to add your own codes, they have to be image files (PNG, JPG, JPEG or WEBP)."), size=15, color=ft.Colors.INVERSE_SURFACE),
                                     ft.Button(
                                         content=ft.Text(value=tr("Import Library"), color=ft.Colors.SURFACE, size=16), color=ft.Colors.SURFACE, icon=ft.Icons.CREATE_NEW_FOLDER_ROUNDED,
                                         on_click=lambda e: asyncio.ensure_future(import_library_from_zip()),

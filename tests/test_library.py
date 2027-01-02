@@ -1,4 +1,5 @@
 """Saved QR codes stay readable, are never replaced by accident and survive a bad settings file."""
+import datetime
 import json
 import os
 import zipfile
@@ -140,6 +141,35 @@ async def test_importing_an_image_without_a_qr_says_so(start_app, data_dir, tmp_
     assert os.listdir(data_dir / "qr_codes") == []
 
 
+async def test_svg_files_are_not_offered_or_imported(start_app, data_dir, tmp_path, monkeypatch):
+    svg = tmp_path / "code.svg"
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    seen_extensions = []
+
+    class RecordingPicker:
+        async def pick_files(self, **kwargs):
+            seen_extensions.append(kwargs.get("allowed_extensions"))
+            return [ft.FilePickerFile(id=0, name=svg.name, size=1, path=str(svg))]
+
+    monkeypatch.setattr(app.ft, "FilePicker", RecordingPicker)
+    driver = await start_app()
+
+    await driver.click(driver.find(lambda c: isinstance(c, ft.FloatingActionButton) and getattr(c.icon, "icon", None) == ft.Icons.ADD_PHOTO_ALTERNATE_ROUNDED))
+
+    assert "svg" not in seen_extensions[0]
+    assert "Unsupported file type" in driver.text_of(open_dialog(driver).content)
+    assert os.listdir(data_dir / "qr_codes") == []
+
+    archive = tmp_path / "with_svg.zip"
+    with zipfile.ZipFile(archive, "w") as zipf:
+        zipf.writestr("qr_codes/vector.svg", svg.read_text())
+    pick(monkeypatch, archive)
+    await driver.click(driver.find(is_button("Import Library")))
+
+    assert "vector.svg" in driver.text_of(driver.page._dialogs.controls[-1].content)
+    assert os.listdir(data_dir / "qr_codes") == []
+
+
 async def test_library_zip_round_trip(start_app, data_dir, tmp_path, monkeypatch):
     save_qr_png(data_dir / "qr_codes", "Shop", "https://example.com/shop")
     save_qr_png(data_dir / "pinned_qr_codes", "Home", "https://example.com/home")
@@ -262,6 +292,104 @@ async def test_codes_follow_their_format(start_app, data_dir, qr_type, fields, c
     if qr_type == "WIFI":
         wifi = app.parse_qr_content(content)[1]
         assert (wifi["ssid"], wifi["password"]) == tuple(fields.values())
+
+
+async def type_in_form(driver, fields):
+    for hint, value in fields.items():
+        forms = [c for c in form_columns(driver) if c.visible]
+        await driver.type_text(next(f for form in forms for f in walk(form) if is_field(hint)(f)), value)
+
+
+@pytest.mark.parametrize("latitude, longitude", [("43.035, -2.779", "1"), ("north", "1"), ("91", "1"), ("1", "181")])
+async def test_bad_coordinates_are_not_saved(start_app, data_dir, latitude, longitude):
+    driver = await start_app()
+    await open_creator(driver)
+    await choose_type(driver, "Location")
+    await type_in_form(driver, {"Latitude": latitude, "Longitude": longitude})
+    await save_as(driver, "Place")
+
+    assert "decimal format" in driver.text_of(open_dialog(driver).content)
+    assert os.listdir(data_dir / "qr_codes") == []
+
+
+async def test_event_needs_its_own_times_in_order(start_app, data_dir):
+    driver = await start_app()
+    dates = driver.find(lambda c: isinstance(c, ft.DateRangePicker))
+    start, end = [c for c in driver.page.overlay if isinstance(c, ft.TimePicker)]
+
+    async def fill_in(name):
+        await open_creator(driver)
+        await type_in_form(driver, {"Event title": name, "Location name": "Home"})
+        dates.start_value = dates.end_value = datetime.datetime(2027, 1, 5).astimezone()
+
+    await choose_type(driver, "Event")
+    await fill_in("Party")
+    await save_as(driver, "Party")  # no times picked yet
+    assert driver.text_of(open_dialog(driver).title) == "Missing required fields"
+
+    start.value, end.value = datetime.time(18), datetime.time(9)
+    await save_as(driver, "Party")
+    assert "end before it starts" in driver.text_of(driver.page._dialogs.controls[-1].content)
+    assert os.listdir(data_dir / "qr_codes") == []
+
+    end.value = datetime.time(21)
+    await save_as(driver, "Party")
+    saved = decode(str(data_dir / "qr_codes" / "Party.png"))
+    assert "DTSTART:20270105T180000\r\nDTEND:20270105T210000\r\n" in saved
+
+    await fill_in("Second")  # the first event's times must not carry over
+    await save_as(driver, "Second")
+    assert os.listdir(data_dir / "qr_codes") == ["Party.png"]
+
+
+async def test_creator_opens_without_the_last_code(start_app, data_dir):
+    driver = await start_app()
+
+    def preview():
+        return driver.find(lambda c: isinstance(c, ft.Image) and str(c.src).startswith("data:image/png")).src
+
+    await open_creator(driver)
+    await driver.type_text(driver.find(is_field("Enter URL or text")), "https://example.com/first")
+    first = preview()
+    await save_as(driver, "First")
+
+    assert preview() != first
+
+
+@pytest.mark.parametrize("name", [".", "..", ".hidden"])
+async def test_names_that_hide_the_file_are_rejected(start_app, data_dir, name):
+    driver = await start_app()
+    await open_creator(driver)
+    await driver.type_text(driver.find(is_field("Enter URL or text")), "hello")
+    await save_as(driver, name)
+
+    assert "invalid characters" in driver.text_of(open_dialog(driver).content)
+    assert os.listdir(data_dir / "qr_codes") == []
+
+
+async def test_export_rejects_names_that_are_paths(start_app, data_dir, tmp_path, monkeypatch):
+    save_qr_png(data_dir / "qr_codes", "Menu", "https://example.com/menu")
+    pictures = tmp_path / "pictures"
+    pictures.mkdir()
+    monkeypatch.setattr(app, "get_pictures_folder", lambda: str(pictures))
+    driver = await start_app()
+    await driver.click(library_tile(driver, "Menu"))
+    await driver.click(driver.find(is_button("Export options")))
+    await driver.type_text(driver.find(is_field("Filename")), "../Menu")
+    await driver.click(driver.find(is_button("Gallery")))
+
+    assert "invalid characters" in driver.text_of(driver.page._dialogs.controls[-1].content)
+    assert not (tmp_path / "Menu.png").exists()
+
+
+async def test_system_appearance_follows_the_system(start_app, data_dir):
+    driver = await start_app()
+    driver.session.apply_page_patch({"platform_brightness": "dark"})
+
+    await driver.click(driver.find(is_button("Dark")))
+    await driver.click(driver.find(is_button("System")))
+
+    assert driver.page.theme_mode == ft.ThemeMode.SYSTEM
 
 
 async def test_save_uses_what_was_just_typed(start_app, data_dir):
