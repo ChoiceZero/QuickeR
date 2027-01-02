@@ -290,6 +290,16 @@ async def test_export_rejects_names_that_are_paths(start_app, data_dir, tmp_path
     assert not (tmp_path / "Menu.png").exists()
 
 
+async def test_system_appearance_follows_the_system(start_app, data_dir):
+    driver = await start_app()
+    driver.session.apply_page_patch({"platform_brightness": "dark"})
+
+    await driver.click(driver.find(is_button("Dark")))
+    await driver.click(driver.find(is_button("System")))
+
+    assert driver.page.theme_mode == ft.ThemeMode.SYSTEM
+
+
 async def test_save_uses_what_was_just_typed(start_app, data_dir):
     driver = await start_app()
     await open_creator(driver)

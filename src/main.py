@@ -2711,11 +2711,7 @@ def main(page: ft.Page, show_settings=False):
         appearance = read_settings()["Appearance"]
         if appearance == "System":
             style_appearance_buttons(0)
-            brightness = page.platform_brightness
-            if brightness == ft.Brightness.DARK:
-                page.theme_mode = ft.ThemeMode.DARK
-            elif brightness == ft.Brightness.LIGHT:
-                page.theme_mode = ft.ThemeMode.LIGHT
+            page.theme_mode = ft.ThemeMode.SYSTEM
         elif appearance == "Dark":
             style_appearance_buttons(2)
             page.theme_mode = ft.ThemeMode.DARK
